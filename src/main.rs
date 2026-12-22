@@ -7,6 +7,7 @@ mod instance;
 mod notify;
 mod print;
 mod quickadd;
+mod raise;
 mod tray;
 mod ics;
 mod model;

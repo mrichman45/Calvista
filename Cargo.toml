@@ -13,6 +13,7 @@ iana-time-zone = "0.1.65"
 iced = { version = "0.13", features = ["tokio", "image", "advanced", "canvas", "lazy", "svg"] }
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
 ksni = "0.3"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 notify-rust = "4.19.1"
 ntlmclient = "0.2"
 open = "5.4.5"

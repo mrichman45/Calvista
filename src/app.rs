@@ -422,6 +422,7 @@ pub enum Message {
     SyncNow,
     SyncAccount(i64),
     Reauth(i64),
+    RaiseResult(bool),
     ReauthDone(i64, Result<(), String>),
     SyncDone(Vec<String>),
     Tick,
@@ -627,7 +628,14 @@ impl App {
     /// Shows the main window, opening it if it was closed to the tray.
     pub fn open_window(&mut self) -> Task<Message> {
         if let Some(id) = self.window {
-            return iced::window::gain_focus(id);
+            // Un-minimize and ask for focus (enough on X11), then ask KWin,
+            // which is what actually works on Wayland. Elsewhere, reopen the
+            // window: a new window always comes up on top.
+            return Task::batch([
+                iced::window::minimize(id, false),
+                iced::window::gain_focus(id),
+                Task::perform(crate::raise::via_kwin(), Message::RaiseResult),
+            ]);
         }
         let (id, open) = iced::window::open(window_settings());
         self.window = Some(id);
@@ -2226,6 +2234,14 @@ impl App {
             },
 
             Message::SyncNow => return self.start_sync(),
+            Message::RaiseResult(ok) => {
+                let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+                if !ok && on_wayland {
+                    if let Some(id) = self.window.take() {
+                        return Task::batch([iced::window::close(id), self.open_window()]);
+                    }
+                }
+            }
             Message::Reauth(id) => {
                 let Some(acct) = self.accounts.iter().find(|a| a.id == id).cloned() else { return Task::none() };
                 let google = acct.kind == AccountKind::Google;
