@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calvista
+GenericName=Calendar
+Comment=All your calendars in one place: Google, Outlook, iCloud, CalDAV
+Exec=calvista
+Icon=calvista
+Terminal=false
+Categories=Office;Calendar;Utility;
+Keywords=calendar;agenda;schedule;events;google;outlook;icloud;caldav;
+StartupWMClass=calvista

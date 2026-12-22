@@ -1,0 +1,26 @@
+# Maintainer: you
+pkgname=calvista
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Calendar app for Google, Outlook/Office 365, iCloud and CalDAV accounts"
+arch=('x86_64')
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'fontconfig' 'libxkbcommon' 'wayland' 'vulkan-icd-loader' 'xdg-desktop-portal')
+optdepends=('kwallet: store passwords in KWallet' 'gnome-keyring: store passwords in GNOME Keyring')
+makedepends=('cargo')
+source=()
+
+build() {
+  cd "$startdir"
+  if [ -f oauth.env ]; then set -a; . ./oauth.env; set +a; fi
+  cargo build --release --locked
+}
+
+package() {
+  cd "$startdir"
+  install -Dm755 target/release/calvista "$pkgdir/usr/bin/calvista"
+  install -Dm644 assets/calvista.desktop "$pkgdir/usr/share/applications/calvista.desktop"
+  install -Dm644 assets/calvista.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/calvista.svg"
+  install -Dm644 plasmoid/metadata.json "$pkgdir/usr/share/plasma/plasmoids/com.calvista.agenda/metadata.json"
+  install -Dm644 plasmoid/contents/ui/main.qml "$pkgdir/usr/share/plasma/plasmoids/com.calvista.agenda/contents/ui/main.qml"
+}

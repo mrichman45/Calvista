@@ -1,0 +1,30 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod bus;
+mod i18n;
+mod instance;
+mod notify;
+mod print;
+mod quickadd;
+mod tray;
+mod ics;
+mod model;
+mod recur;
+mod secrets;
+mod settings;
+mod store;
+mod sync;
+mod ui;
+
+fn main() -> iced::Result {
+    if instance::hand_off() {
+        return Ok(());
+    }
+    instance::listen();
+    iced::daemon(app::App::title, app::App::update, app::App::view)
+        .subscription(app::App::subscription)
+        .theme(app::App::theme)
+        .antialiasing(true)
+        .run_with(app::App::new)
+}
