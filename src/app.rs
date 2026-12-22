@@ -66,6 +66,7 @@ pub enum ColorTarget {
     TextColor,
     MenuColor,
     WindowColor,
+    AddEventColor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,6 +382,9 @@ pub enum Message {
     OpenSettings(SettingsTab),
     SetTheme(ThemeMode),
     ApplyPreset(&'static str),
+    RemoveEventColor(u32),
+    AllEventColors,
+    EventColorPreset(Vec<u32>),
     SetBuiltinBackground(&'static str),
     SetFirstDay(FirstDay),
     SetWeekNumbers(bool),
@@ -693,6 +697,11 @@ impl App {
             local_colors: &self.local_colors,
         };
         let mut v = occurrences(&self.events, &ctx, from, to);
+        if !self.settings.event_colors.is_empty() {
+            for o in v.iter_mut() {
+                o.color = style::nearest_allowed(o.color, &self.settings.event_colors);
+            }
+        }
         if let Some(c) = self.color_filter {
             v.retain(|o| o.color == c);
         }
@@ -700,6 +709,11 @@ impl App {
             v.retain(|o| !o.declined);
         }
         v
+    }
+
+    /// A color as it is shown, after the Event colors setting.
+    pub fn shown_color(&self, c: u32) -> u32 {
+        style::nearest_allowed(c, &self.settings.event_colors)
     }
 
     pub fn recompute(&mut self) {
@@ -1660,7 +1674,11 @@ impl App {
                     Some(Modal::TaskEdit(_)) => return self.update(Message::TaskSave),
                     Some(Modal::CalForm(ref f)) if !f.busy => self.modal = None,
                     Some(Modal::ColorPicker(
-                        ColorTarget::Accent | ColorTarget::TextColor | ColorTarget::MenuColor | ColorTarget::WindowColor,
+                        ColorTarget::Accent
+                        | ColorTarget::TextColor
+                        | ColorTarget::MenuColor
+                        | ColorTarget::WindowColor
+                        | ColorTarget::AddEventColor,
                     )) => {
                         self.modal = Some(Modal::Settings(SettingsTab::Appearance))
                     }
@@ -1865,6 +1883,16 @@ impl App {
                             self.save_settings();
                             self.modal = Some(Modal::Settings(SettingsTab::Appearance));
                         }
+                        ColorTarget::AddEventColor => {
+                            if let Some(c) = c {
+                                if !self.settings.event_colors.contains(&c) {
+                                    self.settings.event_colors.push(c);
+                                }
+                            }
+                            self.save_settings();
+                            self.recompute();
+                            self.modal = Some(Modal::Settings(SettingsTab::Appearance));
+                        }
                         ColorTarget::MenuColor => {
                             self.settings.menu_color = c;
                             self.settings.preset = "Custom".into();
@@ -1899,6 +1927,21 @@ impl App {
                     self.settings.preset = p.name.to_string();
                     return self.update(Message::SetTheme(p.mode));
                 }
+            }
+            Message::RemoveEventColor(c) => {
+                self.settings.event_colors.retain(|x| *x != c);
+                self.save_settings();
+                self.recompute();
+            }
+            Message::AllEventColors => {
+                self.settings.event_colors.clear();
+                self.save_settings();
+                self.recompute();
+            }
+            Message::EventColorPreset(v) => {
+                self.settings.event_colors = v;
+                self.save_settings();
+                self.recompute();
             }
             Message::SetBuiltinBackground(id) => {
                 self.settings.background = format!("builtin:{id}");

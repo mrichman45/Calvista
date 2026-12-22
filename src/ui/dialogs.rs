@@ -412,7 +412,10 @@ fn date_button<'a>(ed: &'a Editor, f: DateField, d: chrono::NaiveDate) -> Elemen
 }
 
 fn palette_grid<'a>(selected: Option<u32>, on_pick: impl Fn(Option<u32>) -> Message + 'a, size: f32) -> Element<'a, Message> {
-    let colors = style::palette_170();
+    palette_grid_of(style::palette_170(), selected, on_pick, size)
+}
+
+fn palette_grid_of<'a>(colors: Vec<u32>, selected: Option<u32>, on_pick: impl Fn(Option<u32>) -> Message + 'a, size: f32) -> Element<'a, Message> {
     let mut grid = Column::new().spacing(3);
     for chunk in colors.chunks(17) {
         let mut r = Row::new().spacing(3);
@@ -585,7 +588,11 @@ fn editor<'a>(app: &'a App, ed: &'a Editor) -> Element<'a, Message> {
     ));
     if ed.color_open {
         col = col.push(column![
-            palette_grid(ed.color, |c| Message::Ed(EdMsg::Color(c)), 16.0),
+            if app.settings.event_colors.is_empty() {
+                palette_grid(ed.color, |c| Message::Ed(EdMsg::Color(c)), 16.0)
+            } else {
+                palette_grid_of(app.settings.event_colors.clone(), ed.color, |c| Message::Ed(EdMsg::Color(c)), 22.0)
+            },
             button(text(tr("Use the calendar's color")).size(13))
                 .on_press(Message::Ed(EdMsg::Color(None)))
                 .style(button::text)
@@ -743,12 +750,17 @@ fn color_picker<'a>(app: &'a App, t: ColorTarget) -> Element<'a, Message> {
         ColorTarget::TextColor => (tr("Text color").to_string(), app.settings.text_color, true),
         ColorTarget::MenuColor => (tr("Menu color").to_string(), app.settings.menu_color, true),
         ColorTarget::WindowColor => (tr("Window color").to_string(), app.settings.window_color, true),
+        ColorTarget::AddEventColor => (tr("Add an event color").to_string(), None, false),
         ColorTarget::Editor => (tr("Event color").to_string(), None, true),
     };
     let mut col = column![
         text(title).size(18),
         muted_text(tr("170 colors"), 12),
-        palette_grid(current, Message::PickColor, 22.0)
+        if matches!(t, ColorTarget::Calendar(_)) && !app.settings.event_colors.is_empty() {
+            palette_grid_of(app.settings.event_colors.clone(), current, Message::PickColor, 28.0)
+        } else {
+            palette_grid(current, Message::PickColor, 22.0)
+        }
     ]
     .spacing(12);
     let mut actions = Row::new().spacing(8);
@@ -928,6 +940,49 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                 .push(field_row(tr("Menu color"), color_choice(s.menu_color, ColorTarget::MenuColor)))
                 .push(field_row(tr("Window color"), color_choice(s.window_color, ColorTarget::WindowColor)))
                 .push(field_row(tr("Text color"), color_choice(s.text_color, ColorTarget::TextColor)));
+
+            // Event colors
+            let mut chips = Row::new().spacing(8).align_y(Alignment::Center);
+            if s.event_colors.is_empty() {
+                chips = chips.push(text(tr("All colors")).size(14));
+            }
+            for c in &s.event_colors {
+                let c = *c;
+                chips = chips.push(
+                    iced::widget::tooltip(
+                        button(text("×").size(13).color(style::on_color(c)).align_x(Horizontal::Center))
+                            .on_press(Message::RemoveEventColor(c))
+                            .width(30)
+                            .height(24)
+                            .padding(0)
+                            .style(style::swatch(c, false)),
+                        text(tr("Remove this color")).size(12),
+                        iced::widget::tooltip::Position::Bottom,
+                    )
+                    .padding(6)
+                    .style(style::tooltip_style),
+                );
+            }
+            chips = chips.push(
+                button(text(tr("Add color…")).size(14)).on_press(Message::OpenColorPicker(ColorTarget::AddEventColor)).style(button::secondary),
+            );
+            if !s.event_colors.is_empty() {
+                chips = chips.push(button(text(tr("Use all colors")).size(14)).on_press(Message::AllEventColors).style(button::text));
+            } else {
+                chips = chips.push(
+                    button(text(tr("Light blue and purple")).size(14))
+                        .on_press(Message::EventColorPreset(vec![0x4FC3F7, 0x9C27B0]))
+                        .style(button::text),
+                );
+            }
+            col = col
+                .push(Space::with_height(6))
+                .push(text(tr("Event colors")).size(15))
+                .push(chips.wrap())
+                .push(muted_text(
+                    tr("Limit events to the colors you choose. Every event and calendar then shows in whichever chosen color is closest to its own, for example green becomes light blue."),
+                    12,
+                ));
 
             // Background pictures
             let mut pics = Row::new().spacing(8);

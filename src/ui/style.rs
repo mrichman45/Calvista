@@ -81,9 +81,13 @@ pub fn divider(theme: &Theme) -> Color {
     }
 }
 
+/// Secondary text. Mixed as an opaque color: a see-through color would be
+/// blended in linear light and come out much paler than intended.
 pub fn muted(theme: &Theme) -> Color {
-    let t = theme.palette().text;
-    Color { a: 0.6, ..t }
+    let p = theme.palette();
+    let (t, b) = (p.text, p.background);
+    let k = 0.66;
+    Color::from_rgb(t.r * k + b.r * (1.0 - k), t.g * k + b.g * (1.0 - k), t.b * k + b.b * (1.0 - k))
 }
 
 pub fn panel(alpha: f32) -> impl Fn(&Theme) -> container::Style {
@@ -322,5 +326,55 @@ pub fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style 
             Border { width: 1.0, color: divider(theme), radius: 8.0.into() }
         };
         button::Style { background: None, text_color: p.text, border: ring, shadow: Shadow::default() }
+    }
+}
+
+
+fn oklab(c: u32) -> [f32; 3] {
+    let lin = |v: u32| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (lin(c >> 16 & 0xFF), lin(c >> 8 & 0xFF), lin(c & 0xFF));
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    [
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ]
+}
+
+/// The allowed color that looks closest to `c` (or `c` when any color is allowed).
+pub fn nearest_allowed(c: u32, allowed: &[u32]) -> u32 {
+    if allowed.is_empty() || allowed.contains(&c) {
+        return c;
+    }
+    let a = oklab(c);
+    // Hue matters more than lightness when telling colors apart.
+    let dist = |x: &u32| {
+        let b = oklab(*x);
+        0.5 * (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+    };
+    *allowed.iter().min_by(|x, y| dist(x).total_cmp(&dist(y))).unwrap()
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::nearest_allowed;
+    #[test]
+    fn greens_and_reds_find_their_closest_allowed_color() {
+        let light_blue = 0x4FC3F7;
+        let purple = 0x9C27B0;
+        let allowed = [light_blue, purple];
+        assert_eq!(nearest_allowed(0x4CAF50, &allowed), light_blue, "green");
+        assert_eq!(nearest_allowed(0x0B8043, &allowed), light_blue, "Google basil green");
+        assert_eq!(nearest_allowed(0x33B679, &allowed), light_blue, "Google sage");
+        assert_eq!(nearest_allowed(0x2196F3, &allowed), light_blue, "blue");
+        assert_eq!(nearest_allowed(0xE91E63, &allowed), purple, "pink");
+        assert_eq!(nearest_allowed(0x8E24AA, &allowed), purple, "Google grape");
+        assert_eq!(nearest_allowed(0xD50000, &allowed), purple, "Google tomato");
+        assert_eq!(nearest_allowed(0x123456, &[]), 0x123456);
     }
 }

@@ -105,6 +105,9 @@ pub struct Settings {
     /// The ready-made theme last chosen ("" or "Custom" when changed by hand).
     #[serde(default)]
     pub preset: String,
+    /// When not empty, events and calendars show only these colors.
+    #[serde(default)]
+    pub event_colors: Vec<u32>,
     pub first_day: FirstDay,
     pub week_numbers: bool,
     #[serde(default)]
@@ -142,6 +145,7 @@ impl Default for Settings {
             menu_color: None,
             window_color: None,
             preset: String::new(),
+            event_colors: Vec::new(),
             first_day: FirstDay::Monday,
             week_numbers: true,
             week_span: WeekSpan::Full,

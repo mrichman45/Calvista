@@ -338,7 +338,7 @@ pub fn sidebar(app: &App) -> Element<'_, Message> {
                     button(Space::new(14, 14))
                         .on_press(Message::OpenColorPicker(ColorTarget::Calendar(id)))
                         .padding(0)
-                        .style(style::swatch(c.color, false)),
+                        .style(style::swatch(app.shown_color(c.color), false)),
                     checkbox(c.name.clone(), c.visible)
                         .on_toggle(move |v| Message::ToggleCalendar(id, v))
                         .size(15)
@@ -364,7 +364,7 @@ pub fn sidebar(app: &App) -> Element<'_, Message> {
             local_colors: &app.local_colors,
         };
         let (a, b) = app.range();
-        crate::recur::occurrences(&app.events, &ctx, a, b).iter().map(|o| o.color).collect()
+        crate::recur::occurrences(&app.events, &ctx, a, b).iter().map(|o| app.shown_color(o.color)).collect()
     } else {
         colors
     };
