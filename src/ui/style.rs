@@ -245,12 +245,22 @@ pub fn color_box(color: u32) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-pub fn build_theme(dark: bool, accent: u32, text: Option<u32>) -> Theme {
+/// `base` replaces the default background; its brightness then decides
+/// whether the theme is light or dark.
+pub fn build_theme(dark: bool, accent: u32, text: Option<u32>, base: Option<u32>) -> Theme {
+    let dark = base.map(|b| luminance(b) < 0.22).unwrap_or(dark);
+    let light_fg = Color::from_rgb8(0xe8, 0xe8, 0xec);
+    let dark_fg = Color::from_rgb8(0x1b, 0x1b, 0x1f);
     let (bg, fg) = if dark {
-        (Color::from_rgb8(0x1e, 0x1f, 0x24), Color::from_rgb8(0xe8, 0xe8, 0xec))
+        (base.map(rgb).unwrap_or(Color::from_rgb8(0x1e, 0x1f, 0x24)), light_fg)
     } else {
-        (Color::from_rgb8(0xfb, 0xfb, 0xfd), Color::from_rgb8(0x1b, 0x1b, 0x1f))
+        (base.map(rgb).unwrap_or(Color::from_rgb8(0xfb, 0xfb, 0xfd)), dark_fg)
     };
+    // A custom text color is kept only if it can be read on this background.
+    let text = text.filter(|t| {
+        let (a, b) = (luminance(*t), base.map(luminance).unwrap_or(if dark { 0.015 } else { 0.96 }));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 3.0
+    });
     let palette = iced::theme::Palette {
         background: bg,
         text: text.map(rgb).unwrap_or(fg),
@@ -296,5 +306,21 @@ pub fn tooltip_style(theme: &Theme) -> container::Style {
         },
         text_color: Some(theme.palette().text),
         ..Default::default()
+    }
+}
+
+
+/// A selectable tile (themes, pictures); the chosen one gets an accent ring.
+pub fn tile(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let p = theme.palette();
+        let ring = if selected {
+            Border { width: 2.5, color: p.primary, radius: 8.0.into() }
+        } else if matches!(status, button::Status::Hovered) {
+            Border { width: 1.5, color: Color { a: 0.6, ..p.primary }, radius: 8.0.into() }
+        } else {
+            Border { width: 1.0, color: divider(theme), radius: 8.0.into() }
+        };
+        button::Style { background: None, text_color: p.text, border: ring, shadow: Shadow::default() }
     }
 }

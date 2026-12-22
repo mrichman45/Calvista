@@ -179,15 +179,17 @@ pub fn header(app: &App) -> Element<'_, Message> {
     .spacing(10)
     .align_y(Alignment::Center);
 
+    // A menu color of its own replaces the usual light tint.
+    let tint = app.settings.menu_color.is_none();
     container(row![left, right].spacing(10).align_y(Alignment::Center))
         .padding([8, 12])
         .width(Fill)
-        .style(|t: &Theme| container::Style {
+        .style(move |t: &Theme| container::Style {
             border: iced::Border {
                 width: 0.0,
                 ..Default::default()
             },
-            background: Some(style::divider(t).scale_alpha(0.5).into()),
+            background: tint.then(|| style::divider(t).scale_alpha(0.5).into()),
             ..Default::default()
         })
         .into()
@@ -285,6 +287,7 @@ pub fn mini_month<'a>(m: Mini<'a>) -> Element<'a, Message> {
 // ---------------------------------------------------------------- sidebar
 
 pub fn sidebar(app: &App) -> Element<'_, Message> {
+    let tint = app.settings.menu_color.is_none();
     let mini = mini_month(Mini {
         month: app.mini_month,
         selected: Some(app.cursor),
@@ -401,8 +404,8 @@ pub fn sidebar(app: &App) -> Element<'_, Message> {
     )
     .width(270)
     .height(Fill)
-    .style(|t: &Theme| container::Style {
-        background: Some(style::divider(t).scale_alpha(0.35).into()),
+    .style(move |t: &Theme| container::Style {
+        background: tint.then(|| style::divider(t).scale_alpha(0.35).into()),
         ..Default::default()
     })
     .into()

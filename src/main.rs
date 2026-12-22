@@ -15,6 +15,7 @@ mod secrets;
 mod settings;
 mod store;
 mod sync;
+mod themes;
 mod ui;
 
 fn main() -> iced::Result {

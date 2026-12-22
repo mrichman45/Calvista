@@ -25,7 +25,7 @@ A fast native Linux calendar written in Rust that puts all your calendars in one
   - **Birthdays:** Settings → Import → *Birthdays from contacts (.vcf)* makes a yearly "Birthdays" calendar
   - a newly added account becomes the default calendar for new events, so events go to the server rather than the local calendar
 - **Colors:** 170 colors for each calendar and each event (event colors sync to Google and CalDAV), plus a filter by color
-- **Look:** light, dark or follow-system theme, accent color, text color, background picture
+- **Look:** 13 ready-made themes (Classic gray, Light, Dark, Black, Slate, Ocean, Forest, Sunset, Dunes, Night sky, Aurora, Lavender, Rose); fine-tune light/dark, accent, menu, window and text colors; six built-in background pictures or your own
 - **Languages:** English, Deutsch, Français, Italiano, Español, Català, Nederlands, Português, 中文, 日本語, 한국어, हिन्दी
 - **Plasma widget:** "Calvista Agenda" for the desktop or panel
 - **Printing:** Day, Week, Month, Year and List views (Ctrl+P)

@@ -741,6 +741,8 @@ fn color_picker<'a>(app: &'a App, t: ColorTarget) -> Element<'a, Message> {
         ),
         ColorTarget::Accent => (tr("Accent color").to_string(), Some(app.settings.accent), false),
         ColorTarget::TextColor => (tr("Text color").to_string(), app.settings.text_color, true),
+        ColorTarget::MenuColor => (tr("Menu color").to_string(), app.settings.menu_color, true),
+        ColorTarget::WindowColor => (tr("Window color").to_string(), app.settings.window_color, true),
         ColorTarget::Editor => (tr("Event color").to_string(), None, true),
     };
     let mut col = column![
@@ -899,23 +901,21 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                 ));
         }
         SettingsTab::Appearance => {
-            let bg_label = if s.background.is_empty() {
-                tr("None").to_string()
-            } else {
-                std::path::Path::new(&s.background)
-                    .file_name()
-                    .map(|f| f.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            };
-            let mut bg = row![text(bg_label).size(14).width(Fill), button(text(tr("Choose…")).size(14)).on_press(Message::BrowseBackground).style(button::secondary)]
-                .spacing(8)
-                .align_y(Alignment::Center);
-            if !s.background.is_empty() {
-                bg = bg.push(button(text(tr("Remove")).size(14)).on_press(Message::ClearBackground).style(button::text));
+            // Ready-made themes
+            let mut grid = Row::new().spacing(10);
+            for p in crate::themes::PRESETS {
+                grid = grid.push(theme_tile(p, s.preset == p.name));
             }
             col = col
+                .push(text(tr("Themes")).size(15))
+                .push(grid.wrap())
+                .push(muted_text(
+                    if s.preset == "Custom" { tr("Your own theme. Pick a theme above to start over.") } else { tr("Pick a theme, then fine-tune it below.") },
+                    12,
+                ))
+                .push(Space::with_height(6))
                 .push(field_row(
-                    tr("Theme"),
+                    tr("Light or dark"),
                     pick_list(&[ThemeMode::System, ThemeMode::Light, ThemeMode::Dark][..], Some(s.theme), Message::SetTheme),
                 ))
                 .push(field_row(
@@ -925,22 +925,43 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                         .padding(0)
                         .style(style::swatch(s.accent, false)),
                 ))
-                .push(field_row(
-                    tr("Text color"),
-                    match s.text_color {
-                        Some(c) => Element::from(
-                            button(Space::new(28, 22))
-                                .on_press(Message::OpenColorPicker(ColorTarget::TextColor))
-                                .padding(0)
-                                .style(style::swatch(c, false)),
-                        ),
-                        None => button(text(tr("Default — change…")).size(14))
-                            .on_press(Message::OpenColorPicker(ColorTarget::TextColor))
-                            .style(button::secondary)
-                            .into(),
-                    },
-                ))
-                .push(field_row(tr("Background picture"), bg));
+                .push(field_row(tr("Menu color"), color_choice(s.menu_color, ColorTarget::MenuColor)))
+                .push(field_row(tr("Window color"), color_choice(s.window_color, ColorTarget::WindowColor)))
+                .push(field_row(tr("Text color"), color_choice(s.text_color, ColorTarget::TextColor)));
+
+            // Background pictures
+            let mut pics = Row::new().spacing(8);
+            for (id, label, _, _) in crate::themes::BACKGROUNDS {
+                let selected = s.background == format!("builtin:{id}");
+                let thumb = iced::widget::image(crate::themes::thumb(id).unwrap())
+                    .content_fit(iced::ContentFit::Cover)
+                    .width(88)
+                    .height(55);
+                pics = pics.push(
+                    iced::widget::tooltip(
+                        button(thumb).on_press(Message::SetBuiltinBackground(id)).padding(2).style(style::tile(selected)),
+                        text(tr(label)).size(12),
+                        iced::widget::tooltip::Position::Bottom,
+                    )
+                    .padding(6)
+                    .style(style::tooltip_style),
+                );
+            }
+            let current = if s.background.is_empty() { tr("None").to_string() } else { crate::themes::background_name(&s.background) };
+            let mut own = row![
+                text(current).size(14).width(Fill),
+                button(text(tr("Your own picture…")).size(14)).on_press(Message::BrowseBackground).style(button::secondary)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            if !s.background.is_empty() {
+                own = own.push(button(text(tr("Remove")).size(14)).on_press(Message::ClearBackground).style(button::text));
+            }
+            col = col
+                .push(Space::with_height(6))
+                .push(text(tr("Background picture")).size(15))
+                .push(pics.wrap())
+                .push(own);
             if !s.background.is_empty() {
                 col = col.push(field_row(
                     tr("Picture strength"),
@@ -1177,4 +1198,65 @@ fn add_account<'a>(a: &'a AddAccount) -> Element<'a, Message> {
     );
     let _ = iso_week;
     card(col, 560.0)
+}
+
+
+/// A swatch button for an optional color, or "Default" when unset.
+fn color_choice<'a>(c: Option<u32>, target: ColorTarget) -> Element<'a, Message> {
+    match c {
+        Some(c) => button(Space::new(28, 22)).on_press(Message::OpenColorPicker(target)).padding(0).style(style::swatch(c, false)).into(),
+        None => button(text(tr("Default — change…")).size(14)).on_press(Message::OpenColorPicker(target)).style(button::secondary).into(),
+    }
+}
+
+/// A small preview of a ready-made theme: menu bar, window, accent and picture.
+fn theme_tile<'a>(p: &'static crate::themes::Preset, selected: bool) -> Element<'a, Message> {
+    let dark = matches!(p.mode, ThemeMode::Dark);
+    let window = p.window.unwrap_or(if dark { 0x1E1F24 } else { 0xFBFBFD });
+    let menu = p.menu.unwrap_or(window);
+    let line = if style::luminance(window) < 0.22 { 0x5A5E66 } else { 0xD5D7DC };
+    let bar = container(Space::new(Fill, 12)).style(move |_: &Theme| container::Style {
+        background: Some(style::rgb(menu).into()),
+        ..Default::default()
+    });
+    let body = container(
+        column![
+            row![
+                container(Space::new(22, 7)).style(move |_: &Theme| container::Style {
+                    background: Some(style::rgb(p.accent).into()),
+                    border: iced::border::rounded(3),
+                    ..Default::default()
+                }),
+                container(Space::new(30, 7)).style(move |_: &Theme| container::Style {
+                    background: Some(style::rgba(line, 0.9).into()),
+                    border: iced::border::rounded(3),
+                    ..Default::default()
+                }),
+            ]
+            .spacing(4),
+            container(Space::new(40, 7)).style(move |_: &Theme| container::Style {
+                background: Some(style::rgba(line, 0.9).into()),
+                border: iced::border::rounded(3),
+                ..Default::default()
+            }),
+        ]
+        .spacing(5)
+        .padding([7, 8]),
+    )
+    .width(Fill)
+    .height(Fill)
+    .style(move |_: &Theme| container::Style {
+        background: Some(style::rgba(window, if p.background.is_empty() { 1.0 } else { 0.72 }).into()),
+        ..Default::default()
+    });
+    let mut layers = iced::widget::Stack::new().width(104).height(62);
+    if let Some(h) = p.background.strip_prefix("builtin:").and_then(crate::themes::thumb) {
+        layers = layers.push(iced::widget::image(h).content_fit(iced::ContentFit::Cover).width(Fill).height(Fill));
+    }
+    layers = layers.push(column![bar, body]);
+    button(column![layers, text(tr(p.name)).size(12)].spacing(4).align_x(Alignment::Center))
+        .on_press(Message::ApplyPreset(p.name))
+        .padding(4)
+        .style(style::tile(selected))
+        .into()
 }

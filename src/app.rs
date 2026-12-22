@@ -64,6 +64,8 @@ pub enum ColorTarget {
     Editor,
     Accent,
     TextColor,
+    MenuColor,
+    WindowColor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -378,6 +380,8 @@ pub enum Message {
 
     OpenSettings(SettingsTab),
     SetTheme(ThemeMode),
+    ApplyPreset(&'static str),
+    SetBuiltinBackground(&'static str),
     SetFirstDay(FirstDay),
     SetWeekNumbers(bool),
     SetWeekSpan(crate::settings::WeekSpan),
@@ -626,8 +630,13 @@ impl App {
         Task::batch([open.map(|_| Message::Noop), self.scroll_grid()])
     }
 
+    /// Header and sidebar theme, when they have their own color.
+    pub fn menu_theme(&self) -> Option<Theme> {
+        self.settings.menu_color.map(|m| style::build_theme(self.dark, self.settings.accent, None, Some(m)))
+    }
+
     pub fn theme(&self, _w: iced::window::Id) -> Theme {
-        style::build_theme(self.dark, self.settings.accent, self.settings.text_color)
+        style::build_theme(self.dark, self.settings.accent, self.settings.text_color, self.settings.window_color)
     }
 
     // ------------------------------------------------------------------ data
@@ -1650,7 +1659,9 @@ impl App {
                     Some(Modal::Details(_)) => self.modal = None,
                     Some(Modal::TaskEdit(_)) => return self.update(Message::TaskSave),
                     Some(Modal::CalForm(ref f)) if !f.busy => self.modal = None,
-                    Some(Modal::ColorPicker(ColorTarget::Accent)) | Some(Modal::ColorPicker(ColorTarget::TextColor)) => {
+                    Some(Modal::ColorPicker(
+                        ColorTarget::Accent | ColorTarget::TextColor | ColorTarget::MenuColor | ColorTarget::WindowColor,
+                    )) => {
                         self.modal = Some(Modal::Settings(SettingsTab::Appearance))
                     }
                     Some(Modal::ColorPicker(_)) => self.modal = None,
@@ -1843,12 +1854,26 @@ impl App {
                         ColorTarget::Accent => {
                             if let Some(c) = c {
                                 self.settings.accent = c;
+                                self.settings.preset = "Custom".into();
                             }
                             self.save_settings();
                             self.modal = Some(Modal::Settings(SettingsTab::Appearance));
                         }
                         ColorTarget::TextColor => {
                             self.settings.text_color = c;
+                            self.settings.preset = "Custom".into();
+                            self.save_settings();
+                            self.modal = Some(Modal::Settings(SettingsTab::Appearance));
+                        }
+                        ColorTarget::MenuColor => {
+                            self.settings.menu_color = c;
+                            self.settings.preset = "Custom".into();
+                            self.save_settings();
+                            self.modal = Some(Modal::Settings(SettingsTab::Appearance));
+                        }
+                        ColorTarget::WindowColor => {
+                            self.settings.window_color = c;
+                            self.settings.preset = "Custom".into();
                             self.save_settings();
                             self.modal = Some(Modal::Settings(SettingsTab::Appearance));
                         }
@@ -1860,6 +1885,25 @@ impl App {
             Message::OpenSettings(tab) => {
                 self.confirm_remove = None;
                 self.modal = Some(Modal::Settings(tab));
+            }
+            Message::ApplyPreset(name) => {
+                if let Some(p) = crate::themes::find(name) {
+                    self.settings.accent = p.accent;
+                    self.settings.menu_color = p.menu;
+                    self.settings.window_color = p.window;
+                    self.settings.text_color = None;
+                    // Keep a picture of the user's own unless the theme brings one.
+                    if !p.background.is_empty() || self.settings.background.starts_with("builtin:") {
+                        self.settings.background = p.background.to_string();
+                    }
+                    self.settings.preset = p.name.to_string();
+                    return self.update(Message::SetTheme(p.mode));
+                }
+            }
+            Message::SetBuiltinBackground(id) => {
+                self.settings.background = format!("builtin:{id}");
+                self.settings.preset = "Custom".into();
+                self.save_settings();
             }
             Message::SetTheme(t) => {
                 self.settings.theme = t;
@@ -1950,6 +1994,7 @@ impl App {
             Message::BackgroundPicked(p) => {
                 if let Some(p) = p {
                     self.settings.background = p;
+                    self.settings.preset = "Custom".into();
                     self.save_settings();
                 }
             }
@@ -2728,17 +2773,29 @@ impl App {
         };
         let mut main_row = row![];
         if self.settings.sidebar {
-            main_row = main_row.push(views::sidebar(self));
+            main_row = main_row.push(match self.menu_theme() {
+                Some(t) => Element::from(
+                    iced::widget::themer(t, container(views::sidebar(self)).height(Fill).style(style::panel(1.0)))
+                        .text_color(|t: &Theme| t.palette().text),
+                ),
+                None => views::sidebar(self),
+            });
         }
         main_row = main_row.push(container(body).width(Fill).height(Fill));
-        let content = column![views::header(self), main_row.height(Fill), views::status_bar(self)];
-
-        let has_bg = !self.settings.background.is_empty() && std::path::Path::new(&self.settings.background).exists();
+        let bg_handle = crate::themes::background(&self.settings.background);
+        let has_bg = bg_handle.is_some();
         let alpha = if has_bg { self.settings.background_dim } else { 1.0 };
+        let header: Element<Message> = match self.menu_theme() {
+            Some(t) => iced::widget::themer(t, container(views::header(self)).width(Fill).style(style::panel(1.0)))
+                .text_color(|t: &Theme| t.palette().text)
+                .into(),
+            None => views::header(self),
+        };
+        let content = column![header, main_row.height(Fill), views::status_bar(self)];
         let content = container(content).width(Fill).height(Fill).style(style::panel(alpha));
         let base: Element<Message> = if has_bg {
             stack![
-                image(self.settings.background.clone())
+                image(bg_handle.unwrap())
                     .content_fit(iced::ContentFit::Cover)
                     .width(Fill)
                     .height(Fill),

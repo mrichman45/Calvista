@@ -96,6 +96,15 @@ pub struct Settings {
     pub text_color: Option<u32>,
     pub background: String,
     pub background_dim: f32,
+    /// Header and sidebar color; None follows the window.
+    #[serde(default)]
+    pub menu_color: Option<u32>,
+    /// Main area and dialog color; None is the light or dark default.
+    #[serde(default)]
+    pub window_color: Option<u32>,
+    /// The ready-made theme last chosen ("" or "Custom" when changed by hand).
+    #[serde(default)]
+    pub preset: String,
     pub first_day: FirstDay,
     pub week_numbers: bool,
     #[serde(default)]
@@ -130,6 +139,9 @@ impl Default for Settings {
             text_color: None,
             background: String::new(),
             background_dim: 0.82,
+            menu_color: None,
+            window_color: None,
+            preset: String::new(),
             first_day: FirstDay::Monday,
             week_numbers: true,
             week_span: WeekSpan::Full,
