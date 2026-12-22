@@ -38,6 +38,13 @@ mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/shar
 install -m755 "$BIN" "$HOME/.local/bin/calvista"
 install -m644 assets/calvista.desktop "$HOME/.local/share/applications/calvista.desktop"
 install -m644 assets/calvista.svg "$HOME/.local/share/icons/hicolor/scalable/apps/calvista.svg"
+for n in 16 22 24 32 48 64 128 256; do
+    install -Dm644 "assets/icons/calvista-$n.png" "$HOME/.local/share/icons/hicolor/${n}x${n}/apps/calvista.png"
+done
+# Let the desktop notice the new icon without logging out.
+touch "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+gtk-update-icon-cache -q -t -f "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 # Plasma widget (KDE only): right-click the desktop or panel → Add Widgets → "Calvista Agenda".
 if command -v kpackagetool6 >/dev/null; then

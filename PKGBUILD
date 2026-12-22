@@ -21,6 +21,9 @@ package() {
   install -Dm755 target/release/calvista "$pkgdir/usr/bin/calvista"
   install -Dm644 assets/calvista.desktop "$pkgdir/usr/share/applications/calvista.desktop"
   install -Dm644 assets/calvista.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/calvista.svg"
+  for n in 16 22 24 32 48 64 128 256; do
+    install -Dm644 "assets/icons/calvista-$n.png" "$pkgdir/usr/share/icons/hicolor/${n}x${n}/apps/calvista.png"
+  done
   install -Dm644 plasmoid/metadata.json "$pkgdir/usr/share/plasma/plasmoids/com.calvista.agenda/metadata.json"
   install -Dm644 plasmoid/contents/ui/main.qml "$pkgdir/usr/share/plasma/plasmoids/com.calvista.agenda/contents/ui/main.qml"
 }

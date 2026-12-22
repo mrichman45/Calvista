@@ -19,6 +19,19 @@ impl ksni::Tray for CalTray {
     fn icon_name(&self) -> String {
         "calvista".into()
     }
+    /// The picture itself, so the icon shows even when the desktop can't
+    /// find "calvista" in its icon theme (common right after installing).
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        const SIZES: [(i32, &[u8]); 6] = [
+            (16, include_bytes!("../assets/tray/16.argb")),
+            (22, include_bytes!("../assets/tray/22.argb")),
+            (24, include_bytes!("../assets/tray/24.argb")),
+            (32, include_bytes!("../assets/tray/32.argb")),
+            (48, include_bytes!("../assets/tray/48.argb")),
+            (64, include_bytes!("../assets/tray/64.argb")),
+        ];
+        SIZES.iter().map(|(n, d)| ksni::Icon { width: *n, height: *n, data: d.to_vec() }).collect()
+    }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
             title: "Calvista".into(),
