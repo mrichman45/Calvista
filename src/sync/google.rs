@@ -22,7 +22,7 @@ fn enc(s: &str) -> String {
 pub async fn access_token(store: &Store, account: &Account) -> Result<String> {
     let rt = crate::secrets::get(store, account.id).unwrap_or_default();
     if rt.is_empty() {
-        bail!("not signed in; remove and re-add the account");
+        bail!("not signed in; press Sign in again in Settings → Accounts");
     }
     let t = oauth::refresh(&GOOGLE, &account.client_id, &account.client_secret, &rt).await?;
     if let Some(new_rt) = t.refresh_token {
@@ -304,7 +304,7 @@ async fn sync_tasks(store: &Store, account: &Account, token: &str) -> Result<()>
         Err(e) => {
             let m = e.to_string();
             if m.contains("insufficient") || m.contains("PERMISSION_DENIED") || m.contains("403") {
-                bail!("To use Google Tasks: enable the Google Tasks API in your Google Cloud project, then remove and re-add this account.");
+                bail!("To use Google Tasks: enable the Google Tasks API in your Google Cloud project, then press Sign in again in Settings → Accounts.");
             }
             return Err(e);
         }

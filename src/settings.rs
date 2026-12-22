@@ -59,6 +59,35 @@ impl std::fmt::Display for FirstDay {
     }
 }
 
+/// How many days the Week view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WeekSpan {
+    #[default]
+    Full,
+    Work,
+    Three,
+}
+
+impl WeekSpan {
+    pub fn days(self) -> i64 {
+        match self {
+            WeekSpan::Full => 7,
+            WeekSpan::Work => 5,
+            WeekSpan::Three => 3,
+        }
+    }
+}
+
+impl std::fmt::Display for WeekSpan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            WeekSpan::Full => crate::i18n::t("7 days"),
+            WeekSpan::Work => crate::i18n::t("Work week (Mon–Fri)"),
+            WeekSpan::Three => crate::i18n::t("3 days"),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -69,6 +98,8 @@ pub struct Settings {
     pub background_dim: f32,
     pub first_day: FirstDay,
     pub week_numbers: bool,
+    #[serde(default)]
+    pub week_span: WeekSpan,
     pub time_24h: bool,
     pub default_duration: i64,
     pub default_reminder: i64,
@@ -101,6 +132,7 @@ impl Default for Settings {
             background_dim: 0.82,
             first_day: FirstDay::Monday,
             week_numbers: true,
+            week_span: WeekSpan::Full,
             time_24h: !uses_12h_locale(),
             default_duration: 60,
             default_reminder: 15,

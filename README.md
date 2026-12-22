@@ -4,7 +4,7 @@ A fast native Linux calendar written in Rust that puts all your calendars in one
 
 ## Features
 
-- **Views:** Day, Week, Month, Year, List (agenda) and Tasks, with week numbers everywhere
+- **Views:** Day, Week, Month, Year, List (agenda) and Tasks, with week numbers everywhere; the Week view can show 7 days, the work week (Mon–Fri) or 3 days (Settings → General)
 - **Events:**
   - add, edit, delete and duplicate
   - drag events to move them, and drag the bottom edge to change their length (Day/Week); drag events to another day in Month view
@@ -14,13 +14,13 @@ A fast native Linux calendar written in Rust that puts all your calendars in one
   - several reminders per event
   - a time zone for each event
 - **Invitations:**
-  - invite people and check whether they're free (Google and Microsoft 365)
+  - invite people and check whether they're free (Google, Microsoft 365, Exchange, and CalDAV servers that share free/busy times, such as iCloud and Nextcloud)
   - answer invitations with Yes / Maybe / No
   - new invitations arrive within a minute with a desktop notification that has Accept / Maybe / Decline buttons
 - **Video calls:** one click adds a Google Meet or Teams link, and a **Join** button appears for Meet / Teams / Zoom / Webex links
 - **Background:** runs from the **system tray**, so closing the window keeps reminders and invitations coming, and can **start at login**
-- **Tasks:** local lists, CalDAV tasks (Nextcloud, iCloud and others), Google Tasks and Microsoft To Do
-- **Calendars:** create, rename and delete them on Google, Outlook and CalDAV servers
+- **Tasks:** local lists, CalDAV tasks (Nextcloud, iCloud and others), Google Tasks, Microsoft To Do and Exchange (Outlook) tasks
+- **Calendars:** create, rename and delete them on Google, Outlook, Exchange and CalDAV servers; every calendar in an Exchange mailbox syncs, with notes and invitees
   - **Holidays:** add the public-holiday calendar for your country (Add account → Holidays)
   - **Birthdays:** Settings → Import → *Birthdays from contacts (.vcf)* makes a yearly "Birthdays" calendar
   - a newly added account becomes the default calendar for new events, so events go to the server rather than the local calendar
@@ -95,14 +95,10 @@ Work or school accounts may need an administrator to approve the app.
 
 ## Known limits
 
-- Accounts added with version 1.1 or earlier must be removed and added again to use Google Tasks or Microsoft To Do, because the app needs the extra permission.
-- Exchange on-premises:
-  - only the main calendar syncs (no tasks or extra calendars)
-  - notes on existing events aren't downloaded
-  - "Check availability" isn't available
-- Checking availability isn't available for CalDAV accounts.
+- Some CalDAV servers (Radicale, some hosting providers) don't share free/busy times, so "Check availability" says so instead of showing times.
+- To turn on Google Tasks or Microsoft To Do for an account added with version 1.1 or earlier, press **Sign in again** next to the account in Settings → Accounts.
 - Testing so far:
-  - Google, Microsoft and Exchange code follows their public APIs, but hasn't been tested against real accounts. Exchange was tested against a simulated server with Basic sign-in.
+  - Google sign-in and sync were tested with a real account. Microsoft and real Exchange servers haven't been tested yet; Exchange was tested against a simulated server with Basic sign-in.
   - CalDAV (events, tasks and calendars) was tested end-to-end against a real server.
   - The Plasma widget hasn't been tested inside a real Plasma session.
 

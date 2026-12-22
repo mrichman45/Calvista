@@ -146,6 +146,13 @@ impl Ews {
 
     /// Sends one EWS request and returns the response XML.
     pub async fn call(&self, body: &str) -> Result<String> {
+        let text = self.call_raw(body).await?;
+        check_errors(&text)?;
+        Ok(text)
+    }
+
+    /// Like `call`, but leaves per-item errors for the caller (SOAP faults still fail).
+    pub async fn call_raw(&self, body: &str) -> Result<String> {
         let xml = envelope(body);
         let text = if self.ntlm {
             let r = self
@@ -167,7 +174,10 @@ impl Ews {
             }
             r.text().await?
         };
-        check_errors(&text)?;
+        let doc = roxmltree::Document::parse(&text).map_err(|e| anyhow!("bad reply from Exchange: {e}"))?;
+        if let Some(f) = doc.descendants().find(|n| n.tag_name().name() == "faultstring") {
+            bail!("Exchange: {}", f.text().unwrap_or("request failed"));
+        }
         Ok(text)
     }
 }
@@ -344,9 +354,97 @@ async fn session(store: &Store, account: &Account) -> Result<Ews> {
     Ews::connect(&account.url, &account.username, &pass).await
 }
 
+/// The calendar folders in the mailbox: (remote id, name). The main
+/// calendar keeps the remote id "calendar" so older caches stay valid.
+pub fn parse_folders(xml: &str, main_id: &str) -> Result<Vec<(String, String)>> {
+    let doc = roxmltree::Document::parse(xml)?;
+    let mut out = vec![("calendar".to_string(), "Calendar".to_string())];
+    for f in doc.descendants().filter(|n| n.tag_name().name() == "CalendarFolder" || n.tag_name().name() == "Folder") {
+        let class = child_text(f, "FolderClass").unwrap_or("IPF.Appointment");
+        if f.tag_name().name() == "Folder" && !class.starts_with("IPF.Appointment") {
+            continue;
+        }
+        let Some(id) = f.children().find(|c| c.tag_name().name() == "FolderId").and_then(|c| c.attribute("Id")) else { continue };
+        let name = child_text(f, "DisplayName").unwrap_or("Calendar");
+        if id == main_id {
+            out[0].1 = name.to_string();
+        } else {
+            out.push((id.to_string(), name.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+fn folder_ref(remote_id: &str) -> String {
+    if remote_id == "calendar" {
+        r#"<t:DistinguishedFolderId Id="calendar"/>"#.to_string()
+    } else {
+        format!(r#"<t:FolderId Id="{}"/>"#, esc(remote_id))
+    }
+}
+
+/// Fills in notes and invitees, which a calendar view can't return.
+pub fn apply_details(xml: &str, events: &mut [Event]) -> Result<()> {
+    let doc = roxmltree::Document::parse(xml)?;
+    for it in doc.descendants().filter(|n| n.tag_name().name() == "CalendarItem" && n.tag_name().namespace() == Some(NS_T)) {
+        let Some(id) = it.children().find(|c| c.tag_name().name() == "ItemId").and_then(|c| c.attribute("Id")) else { continue };
+        let Some(ev) = events.iter_mut().find(|e| e.remote_id == id) else { continue };
+        if let Some(b) = it.children().find(|c| c.tag_name().name() == "Body").and_then(|c| c.text()) {
+            ev.description = b.trim().replace("\r\n", "\n");
+        }
+        for group in ["RequiredAttendees", "OptionalAttendees"] {
+            let Some(g) = it.children().find(|c| c.tag_name().name() == group) else { continue };
+            for a in g.children().filter(|c| c.tag_name().name() == "Attendee") {
+                let email = child_text(a, "EmailAddress").unwrap_or("").to_string();
+                if email.is_empty() || ev.attendees.iter().any(|x| x.email.eq_ignore_ascii_case(&email)) {
+                    continue;
+                }
+                let status = match child_text(a, "ResponseType") {
+                    Some("Accept") | Some("Organizer") => PartStat::Accepted,
+                    Some("Tentative") => PartStat::Tentative,
+                    Some("Decline") => PartStat::Declined,
+                    _ => PartStat::NeedsAction,
+                };
+                ev.attendees.push(Attendee { email, name: child_text(a, "Name").unwrap_or("").to_string(), status });
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn sync(store: &Store, account: &Account) -> Result<()> {
     let ews = session(store, account).await?;
-    let cal = store.upsert_calendar(account.id, "calendar", "Calendar", 0x0078D4, false);
+    // Which calendars are in the mailbox?
+    let main = ews
+        .call(r#"<m:GetFolder><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape></m:FolderShape><m:FolderIds><t:DistinguishedFolderId Id="calendar"/></m:FolderIds></m:GetFolder>"#)
+        .await?;
+    let main_id = roxmltree::Document::parse(&main)?
+        .descendants()
+        .find(|n| n.tag_name().name() == "FolderId")
+        .and_then(|n| n.attribute("Id"))
+        .unwrap_or("")
+        .to_string();
+    let folders = match ews
+        .call(r#"<m:FindFolder Traversal="Deep"><m:FolderShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="folder:DisplayName"/><t:FieldURI FieldURI="folder:FolderClass"/></t:AdditionalProperties></m:FolderShape><m:ParentFolderIds><t:DistinguishedFolderId Id="msgfolderroot"/></m:ParentFolderIds></m:FindFolder>"#)
+        .await
+    {
+        Ok(x) => parse_folders(&x, &main_id)?,
+        Err(_) => vec![("calendar".to_string(), "Calendar".to_string())],
+    };
+    let palette = [0x0078D4u32, 0x107C10, 0xD83B01, 0x8764B8, 0x038387, 0xC239B3];
+    let mut keep = Vec::new();
+    for (i, (rid, name)) in folders.iter().enumerate() {
+        let cal = store.upsert_calendar(account.id, rid, name, palette[i % palette.len()], false);
+        keep.push(rid.clone());
+        sync_folder(store, account, &ews, cal, rid).await?;
+    }
+    store.prune_calendars(account.id, &keep);
+    let r = sync_tasks(store, account, &ews).await;
+    super::record_task_result(store, account.id, r);
+    Ok(())
+}
+
+async fn sync_folder(store: &Store, account: &Account, ews: &Ews, cal: i64, folder: &str) -> Result<()> {
     // Upload local changes.
     for e in store.events_for_calendar(cal).into_iter().filter(|e| e.dirty != Dirty::Clean) {
         match e.dirty {
@@ -367,7 +465,8 @@ pub async fn sync(store: &Store, account: &Account) -> Result<()> {
             Dirty::Modified => {
                 let xml = if e.remote_id.is_empty() {
                     let body = format!(
-                        r#"<m:CreateItem SendMeetingInvitations="SendToAllAndSaveCopy"><m:SavedItemFolderId><t:DistinguishedFolderId Id="calendar"/></m:SavedItemFolderId><m:Items>{}</m:Items></m:CreateItem>"#,
+                        r#"<m:CreateItem SendMeetingInvitations="SendToAllAndSaveCopy"><m:SavedItemFolderId>{}</m:SavedItemFolderId><m:Items>{}</m:Items></m:CreateItem>"#,
+                        folder_ref(folder),
                         create_xml(&e)
                     );
                     ews.call(&body).await?
@@ -398,24 +497,86 @@ pub async fn sync(store: &Store, account: &Account) -> Result<()> {
 <t:FieldURI FieldURI="calendar:MyResponseType"/><t:FieldURI FieldURI="calendar:CalendarItemType"/><t:FieldURI FieldURI="calendar:UID"/>
 <t:FieldURI FieldURI="calendar:IsCancelled"/><t:FieldURI FieldURI="item:ReminderIsSet"/><t:FieldURI FieldURI="item:ReminderMinutesBeforeStart"/>
 </t:AdditionalProperties></m:ItemShape><m:CalendarView MaxEntriesReturned="5000" StartDate="{}" EndDate="{}"/>
-<m:ParentFolderIds><t:DistinguishedFolderId Id="calendar"/></m:ParentFolderIds></m:FindItem>"#,
+<m:ParentFolderIds>{}</m:ParentFolderIds></m:FindItem>"#,
         from.format("%Y-%m-%dT%H:%M:%SZ"),
-        to.format("%Y-%m-%dT%H:%M:%SZ")
+        to.format("%Y-%m-%dT%H:%M:%SZ"),
+        folder_ref(folder)
     );
     let xml = ews.call(&body).await?;
     let mut fresh = parse_items(&xml)?;
+    // Notes and invitees, 100 items per request.
+    let ids: Vec<String> = fresh.iter().map(|e| e.remote_id.clone()).collect();
+    for chunk in ids.chunks(100) {
+        let list: String = chunk.iter().map(|id| format!(r#"<t:ItemId Id="{}"/>"#, esc(id))).collect();
+        let body = format!(
+            r#"<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:BodyType>Text</t:BodyType><t:AdditionalProperties><t:FieldURI FieldURI="item:Body"/><t:FieldURI FieldURI="calendar:RequiredAttendees"/><t:FieldURI FieldURI="calendar:OptionalAttendees"/></t:AdditionalProperties></m:ItemShape><m:ItemIds>{list}</m:ItemIds></m:GetItem>"#
+        );
+        // Details are a bonus: a failure here must not stop the sync.
+        if let Ok(x) = ews.call_raw(&body).await {
+            let _ = apply_details(&x, &mut fresh);
+        }
+    }
     for e in fresh.iter_mut() {
         if e.organizer.eq_ignore_ascii_case(&account.name) {
             e.my_status = None;
         }
         if let Some(s) = e.my_status {
-            if !account.name.is_empty() {
+            if !account.name.is_empty() && !e.attendees.iter().any(|a| a.email.eq_ignore_ascii_case(&account.name)) {
                 e.attendees.push(Attendee { email: account.name.clone(), name: String::new(), status: s });
+            } else if let Some(a) = e.attendees.iter_mut().find(|a| a.email.eq_ignore_ascii_case(&account.name)) {
+                a.status = s;
             }
         }
     }
     store.replace_remote_events(cal, fresh);
     Ok(())
+}
+
+/// Busy times for each person (Exchange "GetUserAvailability").
+pub fn availability_xml(emails: &[String], from: DateTime<Utc>, to: DateTime<Utc>) -> String {
+    let tz = "<t:TimeZone><t:Bias>0</t:Bias><t:StandardTime><t:Bias>0</t:Bias><t:Time>00:00:00</t:Time><t:DayOrder>1</t:DayOrder><t:Month>1</t:Month><t:DayOfWeek>Sunday</t:DayOfWeek></t:StandardTime><t:DaylightTime><t:Bias>0</t:Bias><t:Time>00:00:00</t:Time><t:DayOrder>1</t:DayOrder><t:Month>1</t:Month><t:DayOfWeek>Sunday</t:DayOfWeek></t:DaylightTime></t:TimeZone>";
+    let boxes: String = emails
+        .iter()
+        .map(|e| format!("<t:MailboxData><t:Email><t:Address>{}</t:Address></t:Email><t:AttendeeType>Required</t:AttendeeType><t:ExcludeConflicts>false</t:ExcludeConflicts></t:MailboxData>", esc(e)))
+        .collect();
+    format!(
+        "<m:GetUserAvailabilityRequest>{tz}<m:MailboxDataArray>{boxes}</m:MailboxDataArray><t:FreeBusyViewOptions><t:TimeWindow><t:StartTime>{}</t:StartTime><t:EndTime>{}</t:EndTime></t:TimeWindow><t:MergedFreeBusyIntervalInMinutes>30</t:MergedFreeBusyIntervalInMinutes><t:RequestedView>FreeBusy</t:RequestedView></t:FreeBusyViewOptions></m:GetUserAvailabilityRequest>",
+        from.format("%Y-%m-%dT%H:%M:%S"),
+        to.format("%Y-%m-%dT%H:%M:%S")
+    )
+}
+
+pub type FreeBusy = Vec<(String, std::result::Result<Vec<(DateTime<Utc>, DateTime<Utc>)>, String>)>;
+
+pub fn parse_availability(xml: &str, emails: &[String]) -> Result<FreeBusy> {
+    let doc = roxmltree::Document::parse(xml)?;
+    let mut out = Vec::new();
+    let responses: Vec<_> = doc.descendants().filter(|n| n.tag_name().name() == "FreeBusyResponse").collect();
+    for (i, r) in responses.iter().enumerate() {
+        let who = emails.get(i).cloned().unwrap_or_default();
+        if let Some(m) = r.descendants().find(|n| n.attribute("ResponseClass") == Some("Error")) {
+            out.push((who, Err(child_text(m, "MessageText").unwrap_or("not available").to_string())));
+            continue;
+        }
+        let mut busy = Vec::new();
+        for ev in r.descendants().filter(|n| n.tag_name().name() == "CalendarEvent") {
+            if child_text(ev, "BusyType") == Some("Free") {
+                continue;
+            }
+            let p = |s: &str| chrono::NaiveDateTime::parse_from_str(s.trim_end_matches('Z'), "%Y-%m-%dT%H:%M:%S").ok().map(|n| n.and_utc());
+            if let (Some(a), Some(b)) = (child_text(ev, "StartTime").and_then(p), child_text(ev, "EndTime").and_then(p)) {
+                busy.push((a, b));
+            }
+        }
+        out.push((who, Ok(busy)));
+    }
+    Ok(out)
+}
+
+pub async fn free_busy(store: &Store, account: &Account, emails: &[String], from: DateTime<Utc>, to: DateTime<Utc>) -> Result<FreeBusy> {
+    let ews = session(store, account).await?;
+    let xml = ews.call_raw(&availability_xml(emails, from, to)).await?;
+    parse_availability(&xml, emails)
 }
 
 pub async fn rsvp(store: &Store, account: &Account, ev: &Event, status: PartStat) -> Result<()> {
@@ -433,8 +594,186 @@ pub async fn rsvp(store: &Store, account: &Account, ev: &Event, status: PartStat
     Ok(())
 }
 
+
+// ---------------------------------------------------------------- tasks
+
+fn task_xml(t: &crate::model::Task) -> String {
+    let mut x = format!("<t:Task><t:Subject>{}</t:Subject>", esc(&t.title));
+    x.push_str(&format!("<t:Body BodyType=\"Text\">{}</t:Body>", esc(&t.notes)));
+    if let Some(d) = t.due {
+        x.push_str(&format!("<t:DueDate>{}T00:00:00Z</t:DueDate>", d.format("%Y-%m-%d")));
+    }
+    x.push_str(&format!("<t:Status>{}</t:Status></t:Task>", if t.done { "Completed" } else { "NotStarted" }));
+    x
+}
+
+fn task_update_xml(t: &crate::model::Task) -> String {
+    let f = |uri: &str, inner: String| format!(r#"<t:SetItemField><t:FieldURI FieldURI="{uri}"/><t:Task>{inner}</t:Task></t:SetItemField>"#);
+    let mut u = f("item:Subject", format!("<t:Subject>{}</t:Subject>", esc(&t.title)));
+    u.push_str(&f("item:Body", format!("<t:Body BodyType=\"Text\">{}</t:Body>", esc(&t.notes))));
+    match t.due {
+        Some(d) => u.push_str(&f("task:DueDate", format!("<t:DueDate>{}T00:00:00Z</t:DueDate>", d.format("%Y-%m-%d")))),
+        None => u.push_str(r#"<t:DeleteItemField><t:FieldURI FieldURI="task:DueDate"/></t:DeleteItemField>"#),
+    }
+    u.push_str(&f("task:Status", format!("<t:Status>{}</t:Status>", if t.done { "Completed" } else { "NotStarted" })));
+    format!(
+        r#"<m:UpdateItem ConflictResolution="AlwaysOverwrite" MessageDisposition="SaveOnly"><m:ItemChanges><t:ItemChange><t:ItemId Id="{}"/><t:Updates>{u}</t:Updates></t:ItemChange></m:ItemChanges></m:UpdateItem>"#,
+        esc(&t.remote_id)
+    )
+}
+
+pub fn parse_tasks(xml: &str, list_id: i64) -> Result<Vec<crate::model::Task>> {
+    let doc = roxmltree::Document::parse(xml)?;
+    let mut out = Vec::new();
+    for it in doc.descendants().filter(|n| n.tag_name().name() == "Task" && n.tag_name().namespace() == Some(NS_T)) {
+        let Some(id) = it.children().find(|c| c.tag_name().name() == "ItemId").and_then(|c| c.attribute("Id")) else { continue };
+        let mut t = crate::model::Task::new(list_id, child_text(it, "Subject").unwrap_or(""));
+        t.remote_id = id.to_string();
+        t.notes = it.children().find(|c| c.tag_name().name() == "Body").and_then(|c| c.text()).unwrap_or("").trim().replace("\r\n", "\n");
+        t.done = child_text(it, "Status") == Some("Completed");
+        t.due = child_text(it, "DueDate").and_then(parse_time).map(|d| d.date_naive());
+        t.completed = child_text(it, "CompleteDate").and_then(parse_time);
+        out.push(t);
+    }
+    Ok(out)
+}
+
+async fn sync_tasks(store: &Store, account: &Account, ews: &Ews) -> Result<()> {
+    let list_id = store.upsert_task_list(account.id, "tasks", "Tasks");
+    for t in store.tasks().into_iter().filter(|t| t.list_id == list_id && t.dirty != Dirty::Clean) {
+        if t.dirty == Dirty::Deleted {
+            if !t.remote_id.is_empty() {
+                let body = format!(
+                    r#"<m:DeleteItem DeleteType="MoveToDeletedItems" AffectedTaskOccurrences="AllOccurrences"><m:ItemIds><t:ItemId Id="{}"/></m:ItemIds></m:DeleteItem>"#,
+                    esc(&t.remote_id)
+                );
+                if let Err(e) = ews.call(&body).await {
+                    if !e.to_string().contains("not found") {
+                        return Err(e);
+                    }
+                }
+            }
+            store.delete_task_row(t.id);
+            continue;
+        }
+        let xml = if t.remote_id.is_empty() {
+            ews.call(&format!(
+                r#"<m:CreateItem MessageDisposition="SaveOnly"><m:SavedItemFolderId><t:DistinguishedFolderId Id="tasks"/></m:SavedItemFolderId><m:Items>{}</m:Items></m:CreateItem>"#,
+                task_xml(&t)
+            ))
+            .await?
+        } else {
+            ews.call(&task_update_xml(&t)).await?
+        };
+        let mut done = t.clone();
+        if let Some(id) = roxmltree::Document::parse(&xml)?
+            .descendants()
+            .find(|n| n.tag_name().name() == "ItemId")
+            .and_then(|n| n.attribute("Id"))
+        {
+            done.remote_id = id.to_string();
+        }
+        done.dirty = Dirty::Clean;
+        store.save_task(&done);
+    }
+    let found = ews
+        .call(r#"<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:IndexedPageItemView MaxEntriesReturned="1000" Offset="0" BasePoint="Beginning"/><m:ParentFolderIds><t:DistinguishedFolderId Id="tasks"/></m:ParentFolderIds></m:FindItem>"#)
+        .await?;
+    let ids: Vec<String> = roxmltree::Document::parse(&found)?
+        .descendants()
+        .filter(|n| n.tag_name().name() == "ItemId")
+        .filter_map(|n| n.attribute("Id").map(str::to_string))
+        .collect();
+    let mut fresh = Vec::new();
+    for chunk in ids.chunks(100) {
+        let list: String = chunk.iter().map(|id| format!(r#"<t:ItemId Id="{}"/>"#, esc(id))).collect();
+        let x = ews
+            .call(&format!(
+                r#"<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:BodyType>Text</t:BodyType><t:AdditionalProperties><t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="item:Body"/><t:FieldURI FieldURI="task:DueDate"/><t:FieldURI FieldURI="task:Status"/><t:FieldURI FieldURI="task:CompleteDate"/></t:AdditionalProperties></m:ItemShape><m:ItemIds>{list}</m:ItemIds></m:GetItem>"#
+            ))
+            .await?;
+        fresh.extend(parse_tasks(&x, list_id)?);
+    }
+    store.replace_tasks(list_id, fresh);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- calendars
+
+pub async fn create_calendar(store: &Store, account: &Account, name: &str) -> Result<()> {
+    let ews = session(store, account).await?;
+    ews.call(&format!(
+        r#"<m:CreateFolder><m:ParentFolderId><t:DistinguishedFolderId Id="calendar"/></m:ParentFolderId><m:Folders><t:CalendarFolder><t:DisplayName>{}</t:DisplayName></t:CalendarFolder></m:Folders></m:CreateFolder>"#,
+        esc(name)
+    ))
+    .await?;
+    Ok(())
+}
+
+pub async fn rename_calendar(store: &Store, account: &Account, remote_id: &str, name: &str) -> Result<()> {
+    if remote_id == "calendar" {
+        bail!("the main Exchange calendar can't be renamed");
+    }
+    let ews = session(store, account).await?;
+    ews.call(&format!(
+        r#"<m:UpdateFolder><m:FolderChanges><t:FolderChange><t:FolderId Id="{}"/><t:Updates><t:SetFolderField><t:FieldURI FieldURI="folder:DisplayName"/><t:CalendarFolder><t:DisplayName>{}</t:DisplayName></t:CalendarFolder></t:SetFolderField></t:Updates></t:FolderChange></m:FolderChanges></m:UpdateFolder>"#,
+        esc(remote_id),
+        esc(name)
+    ))
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_calendar(store: &Store, account: &Account, remote_id: &str) -> Result<()> {
+    if remote_id == "calendar" {
+        bail!("the main Exchange calendar can't be deleted");
+    }
+    let ews = session(store, account).await?;
+    ews.call(&format!(
+        r#"<m:DeleteFolder DeleteType="MoveToDeletedItems"><m:FolderIds><t:FolderId Id="{}"/></m:FolderIds></m:DeleteFolder>"#,
+        esc(remote_id)
+    ))
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn folders_details_availability() {
+        let folders = r#"<s:Envelope xmlns:s="x" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><s:Body><t:Folders>
+<t:CalendarFolder><t:FolderId Id="MAIN"/><t:DisplayName>Kalender</t:DisplayName><t:FolderClass>IPF.Appointment</t:FolderClass></t:CalendarFolder>
+<t:CalendarFolder><t:FolderId Id="TEAM"/><t:DisplayName>Team</t:DisplayName><t:FolderClass>IPF.Appointment</t:FolderClass></t:CalendarFolder>
+<t:Folder><t:FolderId Id="INBOX"/><t:DisplayName>Inbox</t:DisplayName><t:FolderClass>IPF.Note</t:FolderClass></t:Folder>
+</t:Folders></s:Body></s:Envelope>"#;
+        let f = parse_folders(folders, "MAIN").unwrap();
+        assert_eq!(f, vec![("calendar".into(), "Kalender".into()), ("TEAM".into(), "Team".into())]);
+
+        let details = r#"<s:Envelope xmlns:s="x" xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><s:Body>
+<t:CalendarItem><t:ItemId Id="A1"/><t:Body BodyType="Text">Agenda&#13;
+line 2</t:Body><t:RequiredAttendees><t:Attendee><t:Mailbox><t:Name>Bob</t:Name><t:EmailAddress>bob@x.org</t:EmailAddress></t:Mailbox><t:ResponseType>Tentative</t:ResponseType></t:Attendee></t:RequiredAttendees></t:CalendarItem>
+</s:Body></s:Envelope>"#;
+        let mut evs = vec![Event::new(0, Utc::now(), Utc::now())];
+        evs[0].remote_id = "A1".into();
+        apply_details(details, &mut evs).unwrap();
+        assert_eq!(evs[0].description, "Agenda\nline 2");
+        assert_eq!(evs[0].attendees[0].email, "bob@x.org");
+        assert_eq!(evs[0].attendees[0].status, PartStat::Tentative);
+
+        let fb = r#"<s:Envelope xmlns:s="x" xmlns:m="m" xmlns:t="t"><s:Body><m:FreeBusyResponseArray>
+<m:FreeBusyResponse><m:ResponseMessage ResponseClass="Success"/><m:FreeBusyView><t:CalendarEventArray>
+<t:CalendarEvent><t:StartTime>2026-12-22T09:00:00</t:StartTime><t:EndTime>2026-12-22T10:00:00</t:EndTime><t:BusyType>Busy</t:BusyType></t:CalendarEvent>
+<t:CalendarEvent><t:StartTime>2026-12-22T11:00:00</t:StartTime><t:EndTime>2026-12-22T12:00:00</t:EndTime><t:BusyType>Free</t:BusyType></t:CalendarEvent>
+</t:CalendarEventArray></m:FreeBusyView></m:FreeBusyResponse>
+<m:FreeBusyResponse><m:ResponseMessage ResponseClass="Error"><m:MessageText>No mailbox</m:MessageText></m:ResponseMessage></m:FreeBusyResponse>
+</m:FreeBusyResponseArray></s:Body></s:Envelope>"#;
+        let emails = vec!["a@x.org".to_string(), "nobody@x.org".to_string()];
+        let r = parse_availability(fb, &emails).unwrap();
+        assert_eq!(r[0].1.as_ref().unwrap().len(), 1);
+        assert_eq!(r[1].1.as_ref().unwrap_err(), "No mailbox");
+        assert!(availability_xml(&emails, Utc::now(), Utc::now()).contains("<t:Address>a@x.org</t:Address>"));
+    }
+
     use super::*;
 
     #[test]
@@ -499,7 +838,23 @@ mod tests {
         sync(&store, &acct).await.expect("first sync");
         let evs = store.events();
         assert!(evs.iter().any(|e| e.summary == "Hearing - Case 1234" && e.my_status == Some(PartStat::NeedsAction)));
-        let cal = store.calendars().into_iter().find(|c| c.account_id == id).unwrap();
+        let h = evs.iter().find(|e| e.summary.starts_with("Hearing")).unwrap();
+        assert_eq!(h.description, "Bring the file.");
+        assert!(h.attendees.iter().any(|a| a.email == "bob@court.example"));
+        let cals: Vec<_> = store.calendars().into_iter().filter(|c| c.account_id == id).collect();
+        assert_eq!(cals.len(), 2, "main calendar plus Team");
+        let team = cals.iter().find(|c| c.name == "Team").unwrap();
+        assert!(store.events_for_calendar(team.id).iter().any(|e| e.summary == "Team lunch"));
+        let s2 = Utc::now() + Duration::days(3);
+        let mut te = Event::new(team.id, s2, s2 + Duration::hours(1));
+        te.summary = "Team retro".into();
+        te.dirty = Dirty::Modified;
+        store.save_event(&te);
+        sync(&store, &acct).await.expect("push to team");
+        assert!(store.events_for_calendar(team.id).iter().any(|e| e.summary == "Team retro" && e.remote_id.starts_with("AAMk-")));
+        let fb = free_busy(&store, &acct, &["bob@court.example".to_string()], Utc::now(), Utc::now() + Duration::days(30)).await.expect("availability");
+        assert_eq!(fb[0].1.as_ref().unwrap().len(), 1);
+        let cal = cals.iter().find(|c| c.remote_id == "calendar").unwrap().clone();
         let s = Utc::now() + Duration::days(2);
         let mut e = Event::new(cal.id, s, s + Duration::hours(1));
         e.summary = "Prep call".into();
@@ -512,11 +867,46 @@ mod tests {
         rsvp(&store, &acct, &hearing, PartStat::Accepted).await.expect("rsvp");
         sync(&store, &acct).await.unwrap();
         assert_eq!(store.events().into_iter().find(|x| x.summary.starts_with("Hearing")).unwrap().my_status, Some(PartStat::Accepted));
-        let mut d = mine.clone();
+        let mut d = store.events().into_iter().find(|x| x.summary == "Prep call").unwrap();
         d.dirty = Dirty::Deleted;
         store.save_event(&d);
         sync(&store, &acct).await.expect("push delete");
         assert!(store.events().iter().all(|x| x.summary != "Prep call"));
+
+        // Tasks
+        let tasks: Vec<_> = store.tasks();
+        let brief = tasks.iter().find(|t| t.title == "File the brief").expect("task pulled");
+        assert_eq!(brief.notes, "Before noon");
+        assert_eq!(brief.due, chrono::NaiveDate::from_ymd_opt(2026, 12, 30));
+        let mut b = brief.clone();
+        b.done = true;
+        b.dirty = Dirty::Modified;
+        store.save_task(&b);
+        let mut n = crate::model::Task::new(b.list_id, "Call the clerk");
+        n.dirty = Dirty::Modified;
+        store.save_task(&n);
+        sync(&store, &acct).await.expect("push tasks");
+        let tasks = store.tasks();
+        assert!(tasks.iter().any(|t| t.title == "File the brief" && t.done), "completion reached the server and came back");
+        let clerk = tasks.iter().find(|t| t.title == "Call the clerk").expect("new task on server");
+        assert!(clerk.remote_id.starts_with("TSK-"));
+        let mut d = clerk.clone();
+        d.dirty = Dirty::Deleted;
+        store.save_task(&d);
+        sync(&store, &acct).await.unwrap();
+        assert!(store.tasks().iter().all(|t| t.title != "Call the clerk"));
+
+        // Calendars
+        create_calendar(&store, &acct, "Hearings").await.expect("create calendar");
+        sync(&store, &acct).await.unwrap();
+        let h = store.calendars().into_iter().find(|c| c.name == "Hearings").expect("new calendar listed");
+        rename_calendar(&store, &acct, &h.remote_id, "Court").await.unwrap();
+        sync(&store, &acct).await.unwrap();
+        assert!(store.calendars().iter().any(|c| c.name == "Court"));
+        delete_calendar(&store, &acct, &h.remote_id).await.unwrap();
+        sync(&store, &acct).await.unwrap();
+        assert!(store.calendars().iter().all(|c| c.remote_id != h.remote_id));
+        assert!(delete_calendar(&store, &acct, "calendar").await.is_err());
         println!("EWS round trip OK");
     }
 }

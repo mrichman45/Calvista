@@ -7,6 +7,7 @@ use crate::store::Store;
 use anyhow::{anyhow, bail, Result};
 use reqwest::header::HeaderMap;
 use reqwest::Method;
+use chrono::{DateTime, Utc};
 use url::Url;
 
 const NS_DAV: &str = "DAV:";
@@ -599,6 +600,139 @@ pub async fn delete_calendar(store: &Store, account: &Account, href: &str) -> Re
     Ok(())
 }
 
+
+/// The scheduling outbox and the user's own address (RFC 6638).
+async fn outbox(dav: &Dav, home: &Url) -> Result<(Url, String)> {
+    let first_href = |xml: &str, prop: &str, want_mailto: bool| -> Option<String> {
+        let doc = roxmltree::Document::parse(xml).ok()?;
+        let p = doc.descendants().find(|n| n.tag_name().name() == prop)?;
+        p.descendants()
+            .filter(|n| n.tag_name().name() == "href")
+            .filter_map(|n| n.text())
+            .map(|t| t.trim().to_string())
+            .find(|t| !want_mailto || t.to_ascii_lowercase().starts_with("mailto:"))
+    };
+    let r = dav.propfind(home, "0", "<d:current-user-principal/>").await?;
+    let principal = first_href(&r.body, "current-user-principal", false)
+        .and_then(|h| r.url.join(&h).ok())
+        .ok_or_else(|| anyhow!("the server didn't report who you are"))?;
+    let r = dav.propfind(&principal, "0", "<c:schedule-outbox-URL/><c:calendar-user-address-set/>").await?;
+    let out = first_href(&r.body, "schedule-outbox-URL", false)
+        .and_then(|h| r.url.join(&h).ok())
+        .ok_or_else(|| anyhow!("this server doesn't share free/busy times"))?;
+    let me = first_href(&r.body, "calendar-user-address-set", true).unwrap_or_default();
+    Ok((out, me))
+}
+
+pub fn freebusy_request(me: &str, emails: &[String], from: DateTime<Utc>, to: DateTime<Utc>) -> String {
+    let f = |d: DateTime<Utc>| d.format("%Y%m%dT%H%M%SZ").to_string();
+    let mut s = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Calvista//EN\r\nMETHOD:REQUEST\r\nBEGIN:VFREEBUSY\r\n");
+    s.push_str(&format!("UID:{}\r\nDTSTAMP:{}\r\nDTSTART:{}\r\nDTEND:{}\r\n", uuid::Uuid::new_v4(), f(Utc::now()), f(from), f(to)));
+    if !me.is_empty() {
+        s.push_str(&format!("ORGANIZER:{me}\r\n"));
+    }
+    for e in emails {
+        s.push_str(&format!("ATTENDEE:mailto:{e}\r\n"));
+    }
+    s.push_str("END:VFREEBUSY\r\nEND:VCALENDAR\r\n");
+    s
+}
+
+fn parse_period(p: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let (a, b) = p.trim().split_once('/')?;
+    let t = |x: &str| chrono::NaiveDateTime::parse_from_str(x.trim_end_matches('Z'), "%Y%m%dT%H%M%S").ok().map(|n| n.and_utc());
+    let start = t(a)?;
+    let end = if b.starts_with('P') || b.starts_with("+P") {
+        start + crate::ics::parse_duration(b.trim_start_matches('+'))?
+    } else {
+        t(b)?
+    };
+    Some((start, end))
+}
+
+pub fn parse_schedule_response(xml: &str, emails: &[String]) -> Result<crate::sync::ews::FreeBusy> {
+    let doc = roxmltree::Document::parse(xml)?;
+    let mut out = Vec::new();
+    for r in doc.descendants().filter(|n| n.tag_name().name() == "response") {
+        let who = r
+            .descendants()
+            .find(|n| n.tag_name().name() == "recipient")
+            .and_then(|n| n.descendants().filter_map(|c| c.text()).map(str::trim).find(|t| !t.is_empty()))
+            .unwrap_or("")
+            .trim_start_matches("mailto:")
+            .trim_start_matches("MAILTO:")
+            .to_string();
+        let status = r.descendants().find(|n| n.tag_name().name() == "request-status").and_then(|n| n.text()).unwrap_or("2.0");
+        if !status.trim().starts_with('2') {
+            let msg = status.split(';').nth(1).unwrap_or("not available").trim().to_string();
+            out.push((who, Err(msg)));
+            continue;
+        }
+        let data = r.descendants().find(|n| n.tag_name().name() == "calendar-data").and_then(|n| n.text()).unwrap_or("");
+        let mut busy = Vec::new();
+        for line in crate::ics::unfold(data) {
+            let Some(rest) = line.strip_prefix("FREEBUSY") else { continue };
+            let (params, value) = rest.split_once(':').unwrap_or(("", rest));
+            if params.to_ascii_uppercase().contains("FBTYPE=FREE") {
+                continue;
+            }
+            busy.extend(value.split(',').filter_map(parse_period));
+        }
+        out.push((who, Ok(busy)));
+    }
+    // Keep the order the user typed.
+    out.sort_by_key(|(w, _)| emails.iter().position(|e| e.eq_ignore_ascii_case(w)).unwrap_or(usize::MAX));
+    Ok(out)
+}
+
+pub async fn free_busy(store: &Store, account: &Account, emails: &[String], from: DateTime<Utc>, to: DateTime<Utc>) -> Result<crate::sync::ews::FreeBusy> {
+    let pass = crate::secrets::get(store, account.id).unwrap_or_default();
+    let dav = Dav::new(&account.username, &pass);
+    let home = Url::parse(&account.url)?;
+    let (out, me) = outbox(&dav, &home).await?;
+    let mut extra = vec![];
+    if !me.is_empty() {
+        extra.push(("Originator", me.clone()));
+    }
+    for e in emails {
+        extra.push(("Recipient", format!("mailto:{e}")));
+    }
+    let r = dav
+        .request("POST", &out, None, Some(freebusy_request(&me, emails, from, to)), &extra, "text/calendar; charset=utf-8; method=REQUEST")
+        .await?;
+    if !(200..300).contains(&r.status) {
+        bail!("this server doesn't share free/busy times (it answered {})", r.status);
+    }
+    parse_schedule_response(&r.body, emails)
+}
+
+#[cfg(test)]
+mod fb_tests {
+    use super::*;
+    #[test]
+    fn freebusy_parsing() {
+        let emails = vec!["bob@x.org".to_string(), "eve@x.org".to_string()];
+        let req = freebusy_request("mailto:me@x.org", &emails, Utc::now(), Utc::now());
+        assert!(req.contains("ATTENDEE:mailto:eve@x.org") && req.contains("METHOD:REQUEST"));
+        let xml = r#"<?xml version="1.0"?><C:schedule-response xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+<C:response><C:recipient><D:href>mailto:eve@x.org</D:href></C:recipient><C:request-status>3.7;Invalid calendar user</C:request-status></C:response>
+<C:response><C:recipient><D:href>mailto:bob@x.org</D:href></C:recipient><C:request-status>2.0;Success</C:request-status>
+<C:calendar-data>BEGIN:VCALENDAR
+BEGIN:VFREEBUSY
+FREEBUSY;FBTYPE=BUSY:20261222T090000Z/20261222T100000Z,20261222T140000Z/PT30M
+FREEBUSY;FBTYPE=FREE:20261222T110000Z/20261222T120000Z
+END:VFREEBUSY
+END:VCALENDAR
+</C:calendar-data></C:response></C:schedule-response>"#;
+        let r = parse_schedule_response(xml, &emails).unwrap();
+        assert_eq!(r[0].0, "bob@x.org");
+        let b = r[0].1.as_ref().unwrap();
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[1].1 - b[1].0, chrono::Duration::minutes(30));
+        assert_eq!(r[1].1.as_ref().unwrap_err(), "Invalid calendar user");
+    }
+}
+
 #[cfg(test)]
 mod live_tests {
     //! Runs against a local CalDAV server when CALVISTA_TEST_DAV is set,
@@ -715,5 +849,8 @@ mod live_tests {
         sync(&store, &acct).await.unwrap();
         assert!(!store.calendars().iter().any(|c| c.remote_id == cal.remote_id));
         println!("calendar management OK");
+        // Radicale has no scheduling outbox: the user should get a plain explanation.
+        let err = free_busy(&store, &acct, &["bob@example.com".to_string()], Utc::now(), Utc::now() + Duration::days(1)).await.unwrap_err();
+        assert!(err.to_string().contains("free/busy"), "{err}");
     }
 }

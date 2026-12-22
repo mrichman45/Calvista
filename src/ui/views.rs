@@ -90,7 +90,7 @@ pub fn header(app: &App) -> Element<'_, Message> {
             } else {
                 format!("{} – {}", a.lformat("%b %-d, %Y"), b.lformat("%b %-d, %Y"))
             };
-            format!("{span}{}", wk(a + Duration::days(3)))
+            format!("{span}{}", wk(a + Duration::days((b - a).num_days() / 2)))
         }
         ViewMode::Day => format!("{}{}", app.cursor.lformat("%A, %B %-d, %Y"), wk(app.cursor)),
         ViewMode::Year => app.cursor.format("%Y").to_string(),
@@ -121,7 +121,14 @@ pub fn header(app: &App) -> Element<'_, Message> {
     let views = container(
         row![
             seg(tr("Day"), ViewMode::Day),
-            seg(tr("Week"), ViewMode::Week),
+            seg(
+                match app.settings.week_span {
+                    crate::settings::WeekSpan::Full => tr("Week"),
+                    crate::settings::WeekSpan::Work => tr("Work week"),
+                    crate::settings::WeekSpan::Three => tr("3 days"),
+                },
+                ViewMode::Week,
+            ),
             seg(tr("Month"), ViewMode::Month),
             seg(tr("Year"), ViewMode::Year),
             seg(tr("List"), ViewMode::List),

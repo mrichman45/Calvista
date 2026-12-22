@@ -380,6 +380,7 @@ pub enum Message {
     SetTheme(ThemeMode),
     SetFirstDay(FirstDay),
     SetWeekNumbers(bool),
+    SetWeekSpan(crate::settings::WeekSpan),
     Set24h(bool),
     SetDuration(i64),
     SetDefaultReminder(Reminder),
@@ -412,6 +413,8 @@ pub enum Message {
 
     SyncNow,
     SyncAccount(i64),
+    Reauth(i64),
+    ReauthDone(i64, Result<(), String>),
     SyncDone(Vec<String>),
     Tick,
     Key(KeyAction),
@@ -648,10 +651,19 @@ impl App {
         let fd = self.settings.first_day;
         match self.view {
             ViewMode::Day => (self.cursor, self.cursor),
-            ViewMode::Week => {
-                let s = self.cursor - Duration::days(weekday_offset(self.cursor, fd));
-                (s, s + Duration::days(6))
-            }
+            ViewMode::Week => match self.settings.week_span {
+                crate::settings::WeekSpan::Full => {
+                    let s = self.cursor - Duration::days(weekday_offset(self.cursor, fd));
+                    (s, s + Duration::days(6))
+                }
+                crate::settings::WeekSpan::Work => {
+                    // Monday to Friday of the week the cursor is in; a weekend shows the next week.
+                    let wd = self.cursor.weekday().num_days_from_monday() as i64;
+                    let s = if wd >= 5 { self.cursor + Duration::days(7 - wd) } else { self.cursor - Duration::days(wd) };
+                    (s, s + Duration::days(4))
+                }
+                crate::settings::WeekSpan::Three => (self.cursor, self.cursor + Duration::days(2)),
+            },
             ViewMode::Month => {
                 let first = self.cursor.with_day(1).unwrap();
                 let s = first - Duration::days(weekday_offset(first, fd));
@@ -1353,11 +1365,6 @@ impl App {
         f.error.clear();
         let accent = self.settings.accent;
         let store = self.store.clone();
-        if acct.kind == AccountKind::Exchange {
-            f.busy = false;
-            f.error = "Calendars on an Exchange server are managed in Outlook.".into();
-            return Task::none();
-        }
         match acct.kind {
             AccountKind::Local | AccountKind::Subscription => {
                 match (delete, &cal) {
@@ -1381,6 +1388,9 @@ impl App {
                     let r = match (delete, &cal, kind) {
                         (false, None, AccountKind::Google) => sync::google::create_calendar(&store, &acct, &name).await,
                         (false, None, AccountKind::Microsoft) => sync::graph::create_calendar(&store, &acct, &name).await,
+                        (false, None, AccountKind::Exchange) => sync::ews::create_calendar(&store, &acct, &name).await,
+                        (false, Some(c), AccountKind::Exchange) => sync::ews::rename_calendar(&store, &acct, &c.remote_id, &name).await,
+                        (true, Some(c), AccountKind::Exchange) => sync::ews::delete_calendar(&store, &acct, &c.remote_id).await,
                         (false, None, _) => sync::caldav::create_calendar(&store, &acct, &name, accent).await,
                         (false, Some(c), AccountKind::Google) => sync::google::rename_calendar(&store, &acct, &c.remote_id, &name).await,
                         (false, Some(c), AccountKind::Microsoft) => sync::graph::rename_calendar(&store, &acct, &c.remote_id, &name).await,
@@ -1522,7 +1532,10 @@ impl App {
                 };
                 self.cursor = match self.view {
                     ViewMode::Day => step(self.cursor, 1, 0),
-                    ViewMode::Week => step(self.cursor, 7, 0),
+                    ViewMode::Week => match self.settings.week_span {
+                        crate::settings::WeekSpan::Three => step(self.cursor, 3, 0),
+                        _ => step(self.cursor, 7, 0),
+                    },
                     ViewMode::Month => step(self.cursor, 0, 1),
                     ViewMode::Year => step(self.cursor, 0, 12),
                     ViewMode::List => step(self.cursor, self.list_days.min(30), 0),
@@ -1862,6 +1875,11 @@ impl App {
                 self.save_settings();
                 self.recompute();
             }
+            Message::SetWeekSpan(w) => {
+                self.settings.week_span = w;
+                self.save_settings();
+                self.recompute();
+            }
             Message::SetWeekNumbers(b) => {
                 self.settings.week_numbers = b;
                 self.save_settings();
@@ -2120,6 +2138,55 @@ impl App {
             },
 
             Message::SyncNow => return self.start_sync(),
+            Message::Reauth(id) => {
+                let Some(acct) = self.accounts.iter().find(|a| a.id == id).cloned() else { return Task::none() };
+                let google = acct.kind == AccountKind::Google;
+                let (cid, secret) = if !acct.client_id.is_empty() {
+                    (acct.client_id.clone(), acct.client_secret.clone())
+                } else if google {
+                    (self.settings.google_id(), self.settings.google_secret())
+                } else {
+                    (self.settings.ms_id(), String::new())
+                };
+                let provider = if google { sync::oauth::GOOGLE } else { sync::oauth::MICROSOFT };
+                let (url, pending) = match sync::oauth::begin(provider, &cid, &secret) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        self.status = format!("{}: {e}", tr("Couldn't start signing in"));
+                        return Task::none();
+                    }
+                };
+                let _ = open::that_detached(&url);
+                self.status = tr("Finish signing in in your browser…").to_string();
+                let store = self.store.clone();
+                let expected = acct.name.clone();
+                return Task::perform(
+                    async move {
+                        let tok = sync::oauth::finish(pending).await.map_err(|e| e.to_string())?;
+                        let refresh = tok.refresh_token.clone().ok_or("the provider did not return a refresh token")?;
+                        let email = if google {
+                            sync::google::account_email(&tok.access_token).await
+                        } else {
+                            sync::graph::account_email(&tok.access_token).await
+                        }
+                        .map_err(|e| e.to_string())?;
+                        if !email.eq_ignore_ascii_case(&expected) {
+                            return Err(format!("you signed in as {email}, but this account is {expected}"));
+                        }
+                        crate::secrets::set(&store, id, &refresh);
+                        store.set_setting(&format!("tasks_error_{id}"), "");
+                        Ok(())
+                    },
+                    move |r| Message::ReauthDone(id, r),
+                );
+            }
+            Message::ReauthDone(id, r) => match r {
+                Ok(()) => {
+                    self.status = tr("Signed in again.").to_string();
+                    return Task::done(Message::SyncAccount(id));
+                }
+                Err(e) => self.status = format!("{}: {e}", tr("Sign-in failed")),
+            },
             Message::SyncAccount(id) => {
                 if let Some(acct) = self.store.account(id) {
                     if self.syncing {
@@ -2356,8 +2423,8 @@ impl App {
                 let Some(acct) = self.cal_map.get(&cal).and_then(|c| self.accounts.iter().find(|a| a.id == c.account_id)).cloned() else {
                     return Task::none();
                 };
-                if !matches!(acct.kind, AccountKind::Google | AccountKind::Microsoft) {
-                    ed.availability = Some(Err("Checking availability works with Google and Microsoft 365 calendars.".into()));
+                if !matches!(acct.kind, AccountKind::Google | AccountKind::Microsoft | AccountKind::Exchange | AccountKind::CalDav) {
+                    ed.availability = Some(Err(tr("Checking availability needs a calendar on a server (Google, Outlook, Exchange or CalDAV).").to_string()));
                     return Task::none();
                 }
                 let day = ed.start_date;
@@ -2367,10 +2434,11 @@ impl App {
                 let store = self.store.clone();
                 return Task::perform(
                     async move {
-                        let r = if acct.kind == AccountKind::Google {
-                            sync::google::free_busy(&store, &acct, &emails, from, to).await
-                        } else {
-                            sync::graph::free_busy(&store, &acct, &emails, from, to).await
+                        let r = match acct.kind {
+                            AccountKind::Google => sync::google::free_busy(&store, &acct, &emails, from, to).await,
+                            AccountKind::Exchange => sync::ews::free_busy(&store, &acct, &emails, from, to).await,
+                            AccountKind::CalDav => sync::caldav::free_busy(&store, &acct, &emails, from, to).await,
+                            _ => sync::graph::free_busy(&store, &acct, &emails, from, to).await,
                         };
                         r.map_err(|e| e.to_string())
                     },
@@ -2651,7 +2719,7 @@ impl App {
         } else {
             match self.view {
                 ViewMode::Month => views::month_view(self),
-                ViewMode::Week => views::time_view(self, 7),
+                ViewMode::Week => views::time_view(self, self.settings.week_span.days()),
                 ViewMode::Day => views::time_view(self, 1),
                 ViewMode::Year => views::year_view(self),
                 ViewMode::List => views::list_view(self),

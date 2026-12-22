@@ -837,6 +837,14 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                     tr("Week starts on"),
                     pick_list(&[FirstDay::Monday, FirstDay::Sunday, FirstDay::Saturday][..], Some(s.first_day), Message::SetFirstDay),
                 ))
+                .push(field_row(
+                    tr("Week view shows"),
+                    pick_list(
+                        &[crate::settings::WeekSpan::Full, crate::settings::WeekSpan::Work, crate::settings::WeekSpan::Three][..],
+                        Some(s.week_span),
+                        Message::SetWeekSpan,
+                    ),
+                ))
                 .push(field_row(tr("Week numbers"), toggler(s.week_numbers).on_toggle(Message::SetWeekNumbers)))
                 .push(field_row(tr("24-hour clock"), toggler(s.time_24h).on_toggle(Message::Set24h)))
                 .push(field_row(
@@ -956,6 +964,17 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                 .align_y(Alignment::Center);
                 if a.kind != AccountKind::Local {
                     head = head.push(button(text(tr("Sync")).size(13)).on_press(Message::SyncAccount(a.id)).style(button::secondary));
+                }
+                if matches!(a.kind, AccountKind::Google | AccountKind::Microsoft) {
+                    head = head.push(
+                        iced::widget::tooltip(
+                            button(text(tr("Sign in again")).size(13)).on_press(Message::Reauth(a.id)).style(button::text),
+                            tr("Renews access, for example to turn on tasks for accounts added before version 1.2"),
+                            iced::widget::tooltip::Position::Bottom,
+                        )
+                        .padding(6)
+                        .style(style::tooltip_style),
+                    );
                 }
                 if app.confirm_remove == Some(a.id) {
                     head = head

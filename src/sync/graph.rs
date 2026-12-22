@@ -20,7 +20,7 @@ fn enc(s: &str) -> String {
 pub async fn access_token(store: &Store, account: &Account) -> Result<String> {
     let rt = crate::secrets::get(store, account.id).unwrap_or_default();
     if rt.is_empty() {
-        bail!("not signed in; remove and re-add the account");
+        bail!("not signed in; press Sign in again in Settings → Accounts");
     }
     let t = oauth::refresh(&MICROSOFT, &account.client_id, "", &rt).await?;
     if let Some(new_rt) = t.refresh_token {
@@ -315,7 +315,7 @@ async fn sync_tasks(store: &Store, account: &Account) -> Result<()> {
     let rt = crate::secrets::get(store, account.id).unwrap_or_default();
     let tok = oauth::refresh_with_scope(&MICROSOFT, &account.client_id, "", &rt, "offline_access Tasks.ReadWrite")
         .await
-        .map_err(|_| anyhow::anyhow!("To use Microsoft To Do: add the Tasks.ReadWrite permission to your app registration, then remove and re-add this account."))?;
+        .map_err(|_| anyhow::anyhow!("To use Microsoft To Do: add the Tasks.ReadWrite permission to your app registration, then press Sign in again in Settings → Accounts."))?;
     if let Some(new_rt) = tok.refresh_token {
         crate::secrets::set(store, account.id, &new_rt);
     }
