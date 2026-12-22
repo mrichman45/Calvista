@@ -43,4 +43,11 @@ update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 if command -v kpackagetool6 >/dev/null; then
     kpackagetool6 -t Plasma/Applet -u plasmoid >/dev/null 2>&1 || kpackagetool6 -t Plasma/Applet -i plasmoid >/dev/null 2>&1 || true
 fi
+# A copy already running (it keeps going in the tray) would hide the update.
+if pgrep -x calvista >/dev/null 2>&1; then
+    pkill -x calvista || true
+    sleep 1
+    (nohup "$HOME/.local/bin/calvista" --hidden >/dev/null 2>&1 &)
+    echo "Restarted Calvista so the new version is running (it's in the tray)."
+fi
 echo "Installed. Launch Calvista from your app menu, or run: calvista"
