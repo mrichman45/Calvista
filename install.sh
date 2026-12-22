@@ -1,15 +1,34 @@
 #!/bin/sh
 # Installs Calvista for the current user (no root needed).
-# Usage: ./install.sh            (uses a prebuilt ./calvista binary if present, otherwise builds)
+# Usage: ./install.sh   (uses the prebuilt ./calvista if present, otherwise builds)
 set -e
 cd "$(dirname "$0")"
-# Built-in sign-in credentials (see oauth.env.example) need a fresh build.
+# Built-in sign-in credentials (see oauth.env.example).
+# The first oauth.env the installer sees is saved to ~/.config/calvista/oauth.env,
+# so later installs find it without copying the file around.
+SAVED="${XDG_CONFIG_HOME:-$HOME/.config}/calvista/oauth.env"
 if [ -f oauth.env ]; then
-    set -a; . ./oauth.env; set +a
-    FORCE_BUILD=1
+    mkdir -p "$(dirname "$SAVED")"
+    install -m600 oauth.env "$SAVED"
+    echo "Saved your oauth.env to $SAVED for future installs."
 fi
-if [ -x ./calvista ] && [ -z "$FORCE_BUILD" ]; then
+ENVFILE=""
+[ -f oauth.env ] && ENVFILE=./oauth.env
+[ -z "$ENVFILE" ] && [ -f "$SAVED" ] && ENVFILE="$SAVED"
+
+has_keys() { LC_ALL=C grep -aqE "[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com" "$1" 2>/dev/null; }
+
+if [ -x ./calvista ] && has_keys ./calvista; then
+    BIN=./calvista                       # prebuilt, keys already inside
+elif [ -n "$ENVFILE" ]; then
+    set -a; . "$ENVFILE"; set +a
+    command -v cargo >/dev/null || { echo "Rust is needed to build: sudo pacman -S rust"; exit 1; }
+    echo "Building with sign-in keys from $ENVFILE (about 5 minutes)..."
+    cargo build --release
+    BIN=target/release/calvista
+elif [ -x ./calvista ]; then
     BIN=./calvista
+    echo "Note: no oauth.env found; Google sign-in will ask for a client ID."
 else
     command -v cargo >/dev/null || { echo "Rust is needed to build: sudo pacman -S rust"; exit 1; }
     cargo build --release
