@@ -5,7 +5,7 @@
         "Description": "Your upcoming events from Calvista",
         "Icon": "calvista",
         "Category": "Date and Time",
-        "Version": "1.2",
+        "Version": "1.6.1",
         "License": "MIT",
         "Authors": [{ "Name": "Calvista" }]
     },

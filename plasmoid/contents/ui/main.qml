@@ -10,6 +10,13 @@ PlasmoidItem {
     id: root
     property var days: []
     property string updated: ""
+    // Plasma doesn't always have ~/.local/bin on its PATH, so look there first.
+    readonly property string bin: 'c="$HOME/.local/bin/calvista"; [ -x "$c" ] || c=/usr/bin/calvista; [ -x "$c" ] || c=calvista; "$c"'
+    property bool running: true
+    function checkRunning() {
+        exec.connectSource('pgrep -u "$(id -u)" -x calvista >/dev/null && echo yes || echo no #alive' + Date.now());
+    }
+
 
     toolTipMainText: "Calvista"
     toolTipSubText: days.length > 0 && days[0].events.length > 0
@@ -22,6 +29,11 @@ PlasmoidItem {
         engine: "executable"
         connectedSources: []
         onNewData: (source, data) => {
+            if (source.indexOf("#alive") >= 0) {
+                root.running = (data["stdout"] || "").trim() === "yes";
+                disconnectSource(source);
+                return;
+            }
             if (source.indexOf("agenda.json") >= 0) {
                 try {
                     const j = JSON.parse(data["stdout"]);
@@ -38,9 +50,13 @@ PlasmoidItem {
         exec.connectSource('cat "${XDG_DATA_HOME:-$HOME/.local/share}/calvista/agenda.json" #' + Date.now());
     }
     function openCalvista(arg) {
-        exec.connectSource("calvista " + (arg || "") + " >/dev/null 2>&1 & #" + Date.now());
+        exec.connectSource(root.bin + " " + (arg || "") + " >/dev/null 2>&1 & #" + Date.now());
+    }
+    function run(args) {
+        root.openCalvista(args);
     }
     Timer { interval: 30000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.checkRunning() }
 
     compactRepresentation: MouseArea {
         onClicked: root.expanded = !root.expanded
@@ -69,6 +85,14 @@ PlasmoidItem {
             PlasmaComponents.ToolButton { icon.name: "calvista"; text: "Open"; onClicked: root.openCalvista("") }
         }
 
+        // Shown when Calvista isn't running: nothing updates until it is.
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !root.running
+            Kirigami.Icon { source: "dialog-warning"; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth }
+            PlasmaComponents.Label { text: "Calvista isn't running."; Layout.fillWidth: true; wrapMode: Text.Wrap }
+            PlasmaComponents.Button { text: "Start it"; onClicked: { root.run("--hidden"); root.running = true; } }
+        }
         PlasmaComponents.ScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true

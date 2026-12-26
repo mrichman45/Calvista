@@ -15,6 +15,12 @@ PlasmoidItem {
     property var notes: []
     property string lastJson: ""
     property int editing: 0          // cards being typed in right now
+    // Plasma doesn't always have ~/.local/bin on its PATH, so look there first.
+    readonly property string bin: 'c="$HOME/.local/bin/calvista"; [ -x "$c" ] || c=/usr/bin/calvista; [ -x "$c" ] || c=calvista; "$c"'
+    property bool running: true
+    function checkRunning() {
+        exec.connectSource('pgrep -u "$(id -u)" -x calvista >/dev/null && echo yes || echo no #alive' + Date.now());
+    }
     readonly property var paper: ["#fff59d", "#f8bbd0", "#b3e5fc", "#d1c4e9", "#ffcc80"]
 
     preferredRepresentation: Plasmoid.formFactor === PlasmaCore.Types.Planar ? fullRepresentation : compactRepresentation
@@ -26,6 +32,11 @@ PlasmoidItem {
         engine: "executable"
         connectedSources: []
         onNewData: (source, data) => {
+            if (source.indexOf("#alive") >= 0) {
+                root.running = (data["stdout"] || "").trim() === "yes";
+                disconnectSource(source);
+                return;
+            }
             if (source.indexOf("notes.json") >= 0) {
                 const out = data["stdout"] || "";
                 // Don't rebuild the cards while someone is typing in one.
@@ -43,7 +54,7 @@ PlasmoidItem {
         exec.connectSource('cat "${XDG_DATA_HOME:-$HOME/.local/share}/calvista/notes.json" 2>/dev/null #' + Date.now());
     }
     function run(args) {
-        exec.connectSource("calvista " + args + " >/dev/null 2>&1 & #" + Date.now());
+        exec.connectSource(root.bin + " " + args + " >/dev/null 2>&1 & #" + Date.now());
     }
     // One shell word: encodeURIComponent leaves only letters, digits, %XX and
     // - _ . ! ~ * ( ) ' — quote marks are escaped too.
@@ -52,6 +63,7 @@ PlasmoidItem {
     }
     function save(id, text) { run("--note-set " + id + " " + word(text)); }
     Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.checkRunning() }
 
     compactRepresentation: MouseArea {
         onClicked: root.expanded = !root.expanded
@@ -72,6 +84,14 @@ PlasmoidItem {
             PlasmaComponents.ToolButton { icon.name: "calvista"; text: "Open"; onClicked: root.run("--notes") }
         }
 
+        // Shown when Calvista isn't running: nothing updates until it is.
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !root.running
+            Kirigami.Icon { source: "dialog-warning"; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth }
+            PlasmaComponents.Label { text: "Calvista isn't running."; Layout.fillWidth: true; wrapMode: Text.Wrap }
+            PlasmaComponents.Button { text: "Start it"; onClicked: { root.run("--hidden"); root.running = true; } }
+        }
         QQC2.ScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true
