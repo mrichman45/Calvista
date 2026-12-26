@@ -860,6 +860,17 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                     ),
                 ))
                 .push(field_row(tr("Week numbers"), toggler(s.week_numbers).on_toggle(Message::SetWeekNumbers)))
+                .push(field_row(
+                    tr("Working hours"),
+                    row![
+                        toggler(s.work_hours).on_toggle(Message::SetWorkHours).label(tr("Shade other hours and weekends")),
+                        pick_list((0..24u32).collect::<Vec<_>>(), Some(s.work_start), Message::SetWorkStart).width(70),
+                        text("–"),
+                        pick_list((1..=24u32).collect::<Vec<_>>(), Some(s.work_end), Message::SetWorkEnd).width(70),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                ))
                 .push(field_row(tr("24-hour clock"), toggler(s.time_24h).on_toggle(Message::Set24h)))
                 .push(field_row(
                     tr("Event length"),
@@ -893,6 +904,15 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                 ))
                 .push(field_row(tr("Reminders"), toggler(s.notifications).on_toggle(Message::SetNotifications)))
                 .push(field_row(tr("New invitations"), toggler(s.notify_invites).on_toggle(Message::SetNotifyInvites).label(tr("Notify me when someone invites me"))))
+                .push(field_row(
+                    tr("Morning summary"),
+                    row![
+                        toggler(s.daily_summary).on_toggle(Message::SetDailySummary).label(tr("List today's events at")),
+                        pick_list(summary_times(), Some(s.summary_time.clone()), Message::SetSummaryTime).width(100),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                ))
                 .push(field_row(tr("Start at login"), toggler(s.autostart).on_toggle(Message::SetAutostart).label(tr("Open Calvista automatically, so new invitations are caught"))))
                 .push(field_row(tr("Declined events"), toggler(s.show_declined).on_toggle(Message::SetShowDeclined)))
                 .push(field_row(
@@ -1314,4 +1334,10 @@ fn theme_tile<'a>(p: &'static crate::themes::Preset, selected: bool) -> Element<
         .padding(4)
         .style(style::tile(selected))
         .into()
+}
+
+
+/// Choices for the morning summary: every half hour from 5:00 to 11:00.
+fn summary_times() -> Vec<String> {
+    (10..=22).map(|h| format!("{:02}:{:02}", h / 2, (h % 2) * 30)).collect()
 }

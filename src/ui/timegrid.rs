@@ -4,7 +4,7 @@ use super::style;
 use super::views::{GUTTER, HOUR_H};
 use crate::app::{App, Message};
 use crate::model::{local_midnight, Occurrence};
-use chrono::{Duration, NaiveDate, NaiveTime};
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime};
 use iced::mouse;
 use iced::widget::canvas::{self, event, Frame, Geometry, Path, Stroke, Text};
 use iced::{alignment, Color, Point, Rectangle, Renderer, Size, Theme};
@@ -107,6 +107,8 @@ pub struct TimeGrid {
     pub today: NaiveDate,
     pub now_min: f32,
     pub h24: bool,
+    /// Working hours (start, end); the rest, and weekends, are shaded.
+    pub work: Option<(u32, u32)>,
 }
 
 impl TimeGrid {
@@ -216,6 +218,19 @@ impl canvas::Program<Message> for TimeGrid {
         let muted = style::muted(theme);
         let pal = theme.palette();
 
+        // Outside working hours
+        if let Some((ws, we)) = self.work {
+            let shade = if style::is_dark(theme) { Color::from_rgba(0.0, 0.0, 0.0, 0.28) } else { Color::from_rgba(0.0, 0.0, 0.1, 0.07) };
+            for (i, d) in self.days.iter().enumerate() {
+                let x = GUTTER + i as f32 * cw;
+                if d.weekday().num_days_from_monday() >= 5 {
+                    f.fill_rectangle(Point::new(x, 0.0), Size::new(cw, HOUR_H * 24.0), shade);
+                } else {
+                    f.fill_rectangle(Point::new(x, 0.0), Size::new(cw, ws as f32 * HOUR_H), shade);
+                    f.fill_rectangle(Point::new(x, we as f32 * HOUR_H), Size::new(cw, (24 - we) as f32 * HOUR_H), shade);
+                }
+            }
+        }
         // Today's column tint
         if let Some(i) = self.days.iter().position(|d| *d == self.today) {
             f.fill_rectangle(

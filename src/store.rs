@@ -85,6 +85,55 @@ fn row_to_account(r: &Row) -> rusqlite::Result<Account> {
 }
 
 impl Store {
+    // ------------------------------------------------------------ notes
+    pub fn notes(&self) -> Vec<crate::model::Note> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare("SELECT id, text, color, pinned, updated FROM notes ORDER BY pinned DESC, updated DESC") else {
+            return vec![];
+        };
+        st.query_map([], |r| {
+            Ok(crate::model::Note { id: r.get(0)?, text: r.get(1)?, color: r.get::<_, i64>(2)? as u32, pinned: r.get::<_, i64>(3)? != 0, updated: r.get(4)? })
+        })
+        .map(|it| it.flatten().collect())
+        .unwrap_or_default()
+    }
+
+    pub fn add_note(&self, text: &str, color: u32) -> i64 {
+        let c = self.c();
+        let _ = c.execute(
+            "INSERT INTO notes(text, color, pinned, updated) VALUES(?1, ?2, 0, ?3)",
+            rusqlite::params![text, color as i64, chrono::Utc::now().timestamp()],
+        );
+        c.last_insert_rowid()
+    }
+
+    /// Puts a note back (after "Undo"), with its old id.
+    pub fn restore_note(&self, n: &crate::model::Note) {
+        let _ = self.c().execute(
+            "INSERT OR REPLACE INTO notes(id, text, color, pinned, updated) VALUES(?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![n.id, n.text, n.color as i64, n.pinned as i64, n.updated],
+        );
+    }
+
+    pub fn set_note_text(&self, id: i64, text: &str) {
+        let _ = self.c().execute(
+            "UPDATE notes SET text = ?2, updated = ?3 WHERE id = ?1",
+            rusqlite::params![id, text, chrono::Utc::now().timestamp()],
+        );
+    }
+
+    pub fn set_note_color(&self, id: i64, color: u32) {
+        let _ = self.c().execute("UPDATE notes SET color = ?2 WHERE id = ?1", rusqlite::params![id, color as i64]);
+    }
+
+    pub fn set_note_pinned(&self, id: i64, pinned: bool) {
+        let _ = self.c().execute("UPDATE notes SET pinned = ?2 WHERE id = ?1", rusqlite::params![id, pinned as i64]);
+    }
+
+    pub fn delete_note(&self, id: i64) {
+        let _ = self.c().execute("DELETE FROM notes WHERE id = ?1", [id]);
+    }
+
     pub fn open_default() -> anyhow::Result<Self> {
         Self::open(data_dir().join("calvista.db"))
     }
@@ -132,6 +181,11 @@ impl Store {
                 id INTEGER PRIMARY KEY, list_id INTEGER NOT NULL, uid TEXT NOT NULL, remote_id TEXT NOT NULL,
                 etag TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL, due TEXT, done INTEGER NOT NULL,
                 completed INTEGER, dirty INTEGER NOT NULL);",
+        );
+        // Added in 1.6: sticky notes.
+        let _ = conn.execute(
+            "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT NOT NULL, color INTEGER NOT NULL, pinned INTEGER NOT NULL, updated INTEGER NOT NULL)",
+            [],
         );
         // Added in 1.2: video-call links.
         let _ = conn.execute("ALTER TABLE events ADD COLUMN meeting_url TEXT", []);

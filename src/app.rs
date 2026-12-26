@@ -21,6 +21,7 @@ pub enum ViewMode {
     Year,
     List,
     Tasks,
+    Notes,
 }
 
 impl ViewMode {
@@ -32,6 +33,7 @@ impl ViewMode {
             ViewMode::Year => "year",
             ViewMode::List => "list",
             ViewMode::Tasks => "tasks",
+            ViewMode::Notes => "notes",
         }
     }
     fn from_key(s: &str) -> Self {
@@ -41,6 +43,7 @@ impl ViewMode {
             "year" => ViewMode::Year,
             "list" => ViewMode::List,
             "tasks" => ViewMode::Tasks,
+            "notes" => ViewMode::Notes,
             _ => ViewMode::Month,
         }
     }
@@ -312,6 +315,12 @@ pub enum Ext {
     OpenEvent(i64),
     Rsvp(i64, PartStat),
     Snooze(i64, i64, i64),
+    ShowNotes,
+    NoteNew,
+    NoteSet(i64, String),
+    NoteColor(i64, u32),
+    NoteDelete(i64),
+    NotePin(i64),
 }
 
 #[derive(Debug, Clone)]
@@ -423,6 +432,17 @@ pub enum Message {
     SyncAccount(i64),
     Reauth(i64),
     RaiseResult(bool),
+    NoteAdd,
+    SetDailySummary(bool),
+    SetSummaryTime(String),
+    SetWorkHours(bool),
+    SetWorkStart(u32),
+    SetWorkEnd(u32),
+    NoteEdit(i64, iced::widget::text_editor::Action),
+    NoteSetColor(i64, u32),
+    NoteTogglePin(i64),
+    NoteRemove(i64),
+    NoteUndo,
     ReauthDone(i64, Result<(), String>),
     SyncDone(Vec<String>),
     Tick,
@@ -486,6 +506,10 @@ pub struct App {
     pub pending_default: Vec<i64>,
     /// Month view drag: (event, day it started on, day under the pointer).
     pub month_drag: Option<(Occurrence, NaiveDate, NaiveDate)>,
+    pub notes: Vec<crate::model::Note>,
+    pub note_editors: HashMap<i64, iced::widget::text_editor::Content>,
+    /// The last deleted note, for "Undo".
+    pub deleted_note: Option<crate::model::Note>,
 }
 
 /// What an edit changed, so it can be reversed.
@@ -596,6 +620,9 @@ impl App {
             new_task: String::new(),
             pending_default: Vec::new(),
             month_drag: None,
+            notes: Vec::new(),
+            note_editors: HashMap::new(),
+            deleted_note: None,
         };
         if let Some(local) = app.store.accounts().into_iter().find(|a| a.kind == AccountKind::Local) {
             if !app.store.task_lists().iter().any(|l| l.account_id == local.id) {
@@ -603,7 +630,7 @@ impl App {
             }
         }
         app.reload();
-        let start_hidden = std::env::args().any(|a| a == "--hidden");
+        let start_hidden = std::env::args().any(|a| a == "--hidden" || (a.starts_with("--note-") && a != "--note-new"));
         let mut tasks = vec![];
         if !start_hidden {
             tasks.push(app.open_window());
@@ -653,7 +680,37 @@ impl App {
 
     // ------------------------------------------------------------------ data
 
+    /// Reads the notes again and refreshes the editors that changed.
+    pub fn reload_notes(&mut self) {
+        self.notes = self.store.notes();
+        for n in &self.notes {
+            let same = self.note_editors.get(&n.id).map(|c| c.text().trim_end_matches('\n') == n.text).unwrap_or(false);
+            if !same {
+                self.note_editors.insert(n.id, iced::widget::text_editor::Content::with_text(&n.text));
+            }
+        }
+        let ids: std::collections::HashSet<i64> = self.notes.iter().map(|n| n.id).collect();
+        self.note_editors.retain(|id, _| ids.contains(id));
+        self.write_notes();
+    }
+
+    /// Writes notes.json for the desktop widget.
+    pub fn write_notes(&self) {
+        let notes: Vec<serde_json::Value> = self
+            .notes
+            .iter()
+            .map(|n| serde_json::json!({"id": n.id, "text": n.text, "color": format!("#{:06x}", n.color), "pinned": n.pinned}))
+            .collect();
+        let j = serde_json::json!({"notes": notes, "updated": chrono::Utc::now().timestamp()});
+        let path = crate::store::data_dir().join("notes.json");
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, j.to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
     pub fn reload(&mut self) {
+        self.reload_notes();
         self.accounts = self.store.accounts();
         self.calendars = self.store.calendars();
         self.cal_map = self.calendars.iter().map(|c| (c.id, c.clone())).collect();
@@ -695,7 +752,7 @@ impl App {
                 NaiveDate::from_ymd_opt(self.cursor.year(), 12, 31).unwrap(),
             ),
             ViewMode::List => (self.cursor, self.cursor + Duration::days(self.list_days)),
-            ViewMode::Tasks => (self.cursor, self.cursor),
+            ViewMode::Tasks | ViewMode::Notes => (self.cursor, self.cursor),
         }
     }
 
@@ -1499,6 +1556,52 @@ impl App {
         body
     }
 
+    /// The morning "your day" notification, once a day after the chosen time.
+    fn check_daily_summary(&mut self) {
+        if !self.settings.daily_summary || !self.settings.notifications {
+            return;
+        }
+        let now = Local::now();
+        let Ok(at) = chrono::NaiveTime::parse_from_str(&self.settings.summary_time, "%H:%M") else { return };
+        let today = now.date_naive().to_string();
+        // Only within three hours of the chosen time: a laptop opened in the
+        // evening shouldn't announce the morning's events.
+        let late = now.time().signed_duration_since(at);
+        if late < Duration::zero() || late > Duration::hours(3) || self.store.get_setting("summary_last").as_deref() == Some(today.as_str()) {
+            return;
+        }
+        self.store.set_setting("summary_last", &today);
+        let (title, body) = self.daily_summary_text(now.date_naive());
+        crate::notify::show(crate::notify::Kind::Plain, title, body);
+    }
+
+    /// Title and body of the morning summary for one day.
+    pub fn daily_summary_text(&self, day: NaiveDate) -> (String, String) {
+        let mut occ: Vec<_> = self.occurrences_between(day, day).into_iter().filter(|o| o.covers(day) && !o.declined).collect();
+        occ.sort_by_key(|o| (!o.all_day, o.start));
+        let tasks = self.tasks.iter().filter(|t| !t.done && t.due.map(|d| d <= day).unwrap_or(false)).count();
+        let title = match occ.len() {
+            0 => tr("Nothing on your calendar today").to_string(),
+            1 => tr("Today: 1 event").to_string(),
+            n => format!("{} {n} {}", tr("Today:"), tr("events")),
+        };
+        let mut lines: Vec<String> = occ
+            .iter()
+            .take(6)
+            .map(|o| {
+                let when = if o.all_day { tr("All day").to_string() } else { self.fmt_time(o.start) };
+                format!("{when}  {}", o.title)
+            })
+            .collect();
+        if occ.len() > 6 {
+            lines.push(format!("+ {} {}", occ.len() - 6, tr("more")));
+        }
+        if tasks > 0 {
+            lines.push(format!("{} {tasks}", tr("Tasks due:")));
+        }
+        (title, lines.join("\n"))
+    }
+
     fn check_reminders(&mut self) {
         if !self.settings.notifications {
             return;
@@ -1570,7 +1673,7 @@ impl App {
                     ViewMode::Month => step(self.cursor, 0, 1),
                     ViewMode::Year => step(self.cursor, 0, 12),
                     ViewMode::List => step(self.cursor, self.list_days.min(30), 0),
-                    ViewMode::Tasks => self.cursor,
+                    ViewMode::Tasks | ViewMode::Notes => self.cursor,
                 };
                 self.mini_month = self.cursor;
                 self.recompute();
@@ -2234,6 +2337,67 @@ impl App {
             },
 
             Message::SyncNow => return self.start_sync(),
+            Message::SetDailySummary(b) => {
+                self.settings.daily_summary = b;
+                self.save_settings();
+            }
+            Message::SetSummaryTime(t) => {
+                self.settings.summary_time = t;
+                self.save_settings();
+            }
+            Message::SetWorkHours(b) => {
+                self.settings.work_hours = b;
+                self.save_settings();
+            }
+            Message::SetWorkStart(h) => {
+                self.settings.work_start = h.min(self.settings.work_end.saturating_sub(1));
+                self.save_settings();
+            }
+            Message::SetWorkEnd(h) => {
+                self.settings.work_end = h.max(self.settings.work_start + 1);
+                self.save_settings();
+            }
+            Message::NoteAdd => {
+                // New notes take the color of the newest one, like a pad of paper.
+                let color = self.notes.iter().max_by_key(|n| n.updated).map(|n| n.color).unwrap_or(crate::model::NOTE_COLORS[0]);
+                let id = self.store.add_note("", color);
+                let _ = id;
+                self.reload_notes();
+            }
+            Message::NoteEdit(id, action) => {
+                let edit = action.is_edit();
+                if let Some(c) = self.note_editors.get_mut(&id) {
+                    c.perform(action);
+                    if edit {
+                        let t = c.text().trim_end_matches('\n').to_string();
+                        self.store.set_note_text(id, &t);
+                        if let Some(n) = self.notes.iter_mut().find(|n| n.id == id) {
+                            n.text = t;
+                        }
+                        self.write_notes();
+                    }
+                }
+            }
+            Message::NoteSetColor(id, c) => {
+                self.store.set_note_color(id, c);
+                self.reload_notes();
+            }
+            Message::NoteTogglePin(id) => {
+                let pinned = self.notes.iter().find(|n| n.id == id).map(|n| !n.pinned).unwrap_or(true);
+                self.store.set_note_pinned(id, pinned);
+                self.reload_notes();
+            }
+            Message::NoteRemove(id) => {
+                self.deleted_note = self.notes.iter().find(|n| n.id == id).cloned();
+                self.store.delete_note(id);
+                self.reload_notes();
+            }
+            Message::NoteUndo => {
+                if let Some(n) = self.deleted_note.take() {
+                    self.store.restore_note(&n);
+                    self.reload_notes();
+                }
+            }
             Message::RaiseResult(ok) => {
                 let on_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
                 if !ok && on_wayland {
@@ -2344,6 +2508,7 @@ impl App {
                     self.dark = style::system_prefers_dark();
                 }
                 self.check_reminders();
+                self.check_daily_summary();
                 self.write_agenda();
                 let due = self.settings.sync_minutes > 0
                     && self.last_sync.elapsed().as_secs() >= self.settings.sync_minutes * 60
@@ -2358,6 +2523,16 @@ impl App {
                         self.modal = None;
                     }
                     return Task::none();
+                }
+                // On the Notes board, letters are for writing: a note that
+                // isn't clicked into yet must not turn "n" into a new event.
+                if self.view == ViewMode::Notes {
+                    return match k {
+                        KeyAction::Search => self.update(Message::FocusSearch),
+                        KeyAction::Undo => self.update(Message::NoteUndo),
+                        KeyAction::Print => self.update(Message::Print),
+                        _ => Task::none(),
+                    };
                 }
                 return match k {
                     KeyAction::Prev => self.update(Message::Prev),
@@ -2597,6 +2772,30 @@ impl App {
                     return Task::batch([t, n, text_input::focus(self.title_id.clone())]);
                 }
                 Ext::Quit => return iced::exit(),
+                Ext::ShowNotes => {
+                    let v = self.update(Message::SetView(ViewMode::Notes));
+                    return Task::batch([v, self.open_window()]);
+                }
+                Ext::NoteNew => {
+                    let v = self.update(Message::SetView(ViewMode::Notes));
+                    let a = self.update(Message::NoteAdd);
+                    return Task::batch([v, a, self.open_window()]);
+                }
+                Ext::NoteSet(id, text) => {
+                    if self.notes.iter().any(|n| n.id == id) {
+                        self.store.set_note_text(id, &text);
+                    } else {
+                        // The widget added a note while Calvista was closed.
+                        self.store.add_note(&text, crate::model::NOTE_COLORS[0]);
+                    }
+                    self.reload_notes();
+                }
+                Ext::NoteColor(id, c) => {
+                    self.store.set_note_color(id, c);
+                    self.reload_notes();
+                }
+                Ext::NoteDelete(id) => return self.update(Message::NoteRemove(id)),
+                Ext::NotePin(id) => return self.update(Message::NoteTogglePin(id)),
                 Ext::OpenEvent(id) => {
                     let t = self.open_window();
                     let n = self.update(Message::OpenEvent(id));
@@ -2828,6 +3027,7 @@ impl App {
                 ViewMode::Year => views::year_view(self),
                 ViewMode::List => views::list_view(self),
                 ViewMode::Tasks => views::tasks_view(self),
+                ViewMode::Notes => views::notes_view(self),
             }
         };
         let mut main_row = row![];
@@ -2910,6 +3110,7 @@ impl App {
                 Key::Character("y") | Key::Character("4") => KeyAction::View(ViewMode::Year),
                 Key::Character("l") | Key::Character("5") => KeyAction::View(ViewMode::List),
                 Key::Character("k") | Key::Character("6") => KeyAction::View(ViewMode::Tasks),
+                Key::Character("o") | Key::Character("7") => KeyAction::View(ViewMode::Notes),
                 Key::Character("n") => KeyAction::New,
                 Key::Character("/") => KeyAction::Search,
                 _ => return None,

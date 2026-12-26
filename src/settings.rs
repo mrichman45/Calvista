@@ -108,6 +108,19 @@ pub struct Settings {
     /// When not empty, events and calendars show only these colors.
     #[serde(default)]
     pub event_colors: Vec<u32>,
+    /// A morning notification listing the day's events.
+    #[serde(default)]
+    pub daily_summary: bool,
+    /// "HH:MM", local time.
+    #[serde(default = "default_summary_time")]
+    pub summary_time: String,
+    /// Shade the hours outside the working day in Day and Week views.
+    #[serde(default = "yes")]
+    pub work_hours: bool,
+    #[serde(default = "default_work_start")]
+    pub work_start: u32,
+    #[serde(default = "default_work_end")]
+    pub work_end: u32,
     pub first_day: FirstDay,
     pub week_numbers: bool,
     #[serde(default)]
@@ -146,6 +159,11 @@ impl Default for Settings {
             window_color: None,
             preset: String::new(),
             event_colors: Vec::new(),
+            daily_summary: false,
+            summary_time: default_summary_time(),
+            work_hours: true,
+            work_start: default_work_start(),
+            work_end: default_work_end(),
             first_day: FirstDay::Monday,
             week_numbers: true,
             week_span: WeekSpan::Full,
@@ -215,4 +233,17 @@ pub fn set_autostart(on: bool) -> std::io::Result<()> {
             _ => Ok(()),
         }
     }
+}
+
+fn default_summary_time() -> String {
+    "07:30".into()
+}
+fn yes() -> bool {
+    true
+}
+fn default_work_start() -> u32 {
+    8
+}
+fn default_work_end() -> u32 {
+    17
 }

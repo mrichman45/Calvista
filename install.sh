@@ -46,9 +46,11 @@ touch "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 gtk-update-icon-cache -q -t -f "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-# Plasma widget (KDE only): right-click the desktop or panel → Add Widgets → "Calvista Agenda".
+# Plasma widgets (KDE only): right-click the desktop or panel → Add Widgets → "Calvista Agenda" or "Calvista Notes".
 if command -v kpackagetool6 >/dev/null; then
-    kpackagetool6 -t Plasma/Applet -u plasmoid >/dev/null 2>&1 || kpackagetool6 -t Plasma/Applet -i plasmoid >/dev/null 2>&1 || true
+    for w in plasmoid plasmoid-notes; do
+        kpackagetool6 -t Plasma/Applet -u "$w" >/dev/null 2>&1 || kpackagetool6 -t Plasma/Applet -i "$w" >/dev/null 2>&1 || true
+    done
 fi
 # A copy already running (it keeps going in the tray) would hide the update.
 if pgrep -x calvista >/dev/null 2>&1; then

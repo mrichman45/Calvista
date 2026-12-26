@@ -96,6 +96,7 @@ pub fn header(app: &App) -> Element<'_, Message> {
         ViewMode::Year => app.cursor.format("%Y").to_string(),
         ViewMode::List => format!("{} {}", tr("Agenda from"), app.cursor.lformat("%B %-d, %Y")),
         ViewMode::Tasks => tr("Tasks").to_string(),
+        ViewMode::Notes => tr("Sticky notes").to_string(),
     };
 
     let seg = |label: &'static str, v: ViewMode| {
@@ -133,6 +134,7 @@ pub fn header(app: &App) -> Element<'_, Message> {
             seg(tr("Year"), ViewMode::Year),
             seg(tr("List"), ViewMode::List),
             seg(tr("Tasks"), ViewMode::Tasks),
+            seg(tr("Notes"), ViewMode::Notes),
         ]
         .spacing(2),
     )
@@ -618,6 +620,7 @@ pub fn time_view(app: &App, ndays: i64) -> Element<'_, Message> {
         today: app.today,
         now_min: (now.hour() * 60 + now.minute()) as f32,
         h24: app.settings.time_24h,
+        work: app.settings.work_hours.then_some((app.settings.work_start, app.settings.work_end)),
     };
     let grid = scrollable(canvas(grid).width(Fill).height(Length::Fixed(HOUR_H * 24.0)))
         .id(app.grid_scroll.clone())
@@ -958,4 +961,124 @@ pub fn tasks_view(app: &App) -> Element<'_, Message> {
         }
     }
     scrollable(container(col).center_x(Fill)).height(Fill).into()
+}
+
+// ---------------------------------------------------------------- notes
+
+/// Sticky notes: a board of colored cards you type straight into.
+pub fn notes_view(app: &App) -> Element<'_, Message> {
+    let mut bar = row![
+        button(text(format!("+  {}", tr("New note"))).size(14)).on_press(Message::NoteAdd).style(button::primary),
+        horizontal_space(),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if app.deleted_note.is_some() {
+        bar = bar.push(button(text(tr("Undo delete")).size(14)).on_press(Message::NoteUndo).style(button::secondary));
+    }
+    bar = bar.push(
+        text(tr("Notes also show on your desktop: right-click the desktop → Add Widgets → \"Calvista Notes\"."))
+            .size(12)
+            .style(|t: &Theme| text::Style { color: Some(style::muted(t)) }),
+    );
+
+    let body: Element<Message> = if app.notes.is_empty() {
+        container(
+            column![
+                text(tr("No sticky notes yet")).size(18),
+                text(tr("Jot down reminders, phone numbers or to-dos. They're saved as you type."))
+                    .size(13)
+                    .style(|t: &Theme| text::Style { color: Some(style::muted(t)) }),
+                button(text(format!("+  {}", tr("New note"))).size(14)).on_press(Message::NoteAdd).style(button::primary),
+            ]
+            .spacing(10)
+            .align_x(Alignment::Center),
+        )
+        .center(Fill)
+        .into()
+    } else {
+        let mut board = Row::new().spacing(14);
+        for n in &app.notes {
+            if let Some(content) = app.note_editors.get(&n.id) {
+                board = board.push(note_card(n, content));
+            }
+        }
+        scrollable(container(board.wrap()).padding([4, 2])).height(Fill).into()
+    };
+    container(column![bar, body].spacing(14)).padding(16).width(Fill).height(Fill).into()
+}
+
+fn note_card<'a>(n: &'a crate::model::Note, content: &'a iced::widget::text_editor::Content) -> Element<'a, Message> {
+    let id = n.id;
+    let ink = iced::Color::from_rgb8(0x2b, 0x2b, 0x2b);
+    let paper = n.color;
+    let mut dots = Row::new().spacing(5).align_y(Alignment::Center);
+    for c in crate::model::NOTE_COLORS {
+        let selected = c == n.color;
+        dots = dots.push(
+            button(Space::new(14, 14))
+                .on_press(Message::NoteSetColor(id, c))
+                .padding(0)
+                .style(move |_: &Theme, st: button::Status| button::Style {
+                    background: Some(style::rgb(c).into()),
+                    border: iced::Border {
+                        width: if selected || matches!(st, button::Status::Hovered) { 2.0 } else { 1.0 },
+                        color: iced::Color::from_rgba8(0, 0, 0, if selected { 0.55 } else { 0.25 }),
+                        radius: 7.0.into(),
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
+    let small = move |label: &'static str, msg: Message, tip: &'static str| -> Element<'a, Message> {
+        tooltip(
+            button(text(label).size(14).color(ink)).on_press(msg).padding([0, 6]).style(|_: &Theme, st: button::Status| button::Style {
+                background: matches!(st, button::Status::Hovered).then(|| iced::Color::from_rgba8(0, 0, 0, 0.08).into()),
+                border: iced::border::rounded(4),
+                ..Default::default()
+            }),
+            text(tr(tip)).size(12),
+            tooltip::Position::Bottom,
+        )
+        .padding(6)
+        .style(style::tooltip_style)
+        .into()
+    };
+    let head = row![
+        dots,
+        horizontal_space(),
+        small(if n.pinned { "★" } else { "☆" }, Message::NoteTogglePin(id), if n.pinned { "Unpin" } else { "Pin to the top" }),
+        small("×", Message::NoteRemove(id), "Delete note"),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    let editor = iced::widget::text_editor(content)
+        .placeholder(tr("Write a note…"))
+        .on_action(move |a| Message::NoteEdit(id, a))
+        .height(Fill)
+        .size(15)
+        .padding(2)
+        .style(move |_: &Theme, _| iced::widget::text_editor::Style {
+            background: iced::Color::TRANSPARENT.into(),
+            border: iced::Border::default(),
+            icon: ink,
+            placeholder: iced::Color::from_rgba8(0, 0, 0, 0.4),
+            value: ink,
+            selection: iced::Color::from_rgba8(0, 0, 0, 0.15),
+        });
+    container(column![head, editor].spacing(6))
+        .width(240)
+        .height(210)
+        .padding(10)
+        .style(move |_: &Theme| container::Style {
+            background: Some(style::rgb(paper).into()),
+            border: iced::Border { width: 0.0, color: iced::Color::TRANSPARENT, radius: 4.0.into() },
+            shadow: iced::Shadow {
+                color: iced::Color::from_rgba8(0, 0, 0, 0.22),
+                offset: iced::Vector::new(0.0, 2.0),
+                blur_radius: 6.0,
+            },
+            text_color: Some(ink),
+        })
+        .into()
 }

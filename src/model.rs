@@ -328,3 +328,17 @@ impl Task {
         }
     }
 }
+
+
+/// A sticky note (kept on this computer; also shown by the desktop widget).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub id: i64,
+    pub text: String,
+    pub color: u32,
+    pub pinned: bool,
+    pub updated: i64,
+}
+
+/// Sticky-note paper colors (no green).
+pub const NOTE_COLORS: [u32; 5] = [0xFFF59D, 0xF8BBD0, 0xB3E5FC, 0xD1C4E9, 0xFFCC80];

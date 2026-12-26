@@ -26,4 +26,6 @@ package() {
   done
   install -Dm644 plasmoid/metadata.json "$pkgdir/usr/share/plasma/plasmoids/com.calvista.agenda/metadata.json"
   install -Dm644 plasmoid/contents/ui/main.qml "$pkgdir/usr/share/plasma/plasmoids/com.calvista.agenda/contents/ui/main.qml"
+  install -Dm644 plasmoid-notes/metadata.json "$pkgdir/usr/share/plasma/plasmoids/com.calvista.notes/metadata.json"
+  install -Dm644 plasmoid-notes/contents/ui/main.qml "$pkgdir/usr/share/plasma/plasmoids/com.calvista.notes/contents/ui/main.qml"
 }

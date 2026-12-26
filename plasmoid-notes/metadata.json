@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "com.calvista.notes",
+        "Name": "Calvista Notes",
+        "Description": "Sticky notes from Calvista, right on your desktop",
+        "Icon": "calvista",
+        "Category": "Utilities",
+        "Version": "1.6",
+        "License": "MIT",
+        "Authors": [{ "Name": "Calvista" }]
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -22,6 +22,30 @@ pub fn request_from_args() -> String {
             return format!("event {id}");
         }
     }
+    // Sticky-note requests from the desktop widget.
+    let after = |flag: &str, n: usize| -> Option<Vec<String>> {
+        let i = args.iter().position(|a| a == flag)?;
+        let v: Vec<String> = args.iter().skip(i + 1).take(n).cloned().collect();
+        (v.len() == n).then_some(v)
+    };
+    if let Some(v) = after("--note-set", 2) {
+        return format!("note-set {} {}", v[0], v[1]);
+    }
+    if let Some(v) = after("--note-color", 2) {
+        return format!("note-color {} {}", v[0], v[1]);
+    }
+    if let Some(v) = after("--note-delete", 1) {
+        return format!("note-delete {}", v[0]);
+    }
+    if let Some(v) = after("--note-pin", 1) {
+        return format!("note-pin {}", v[0]);
+    }
+    if args.iter().any(|a| a == "--note-new") {
+        return "note-new".into();
+    }
+    if args.iter().any(|a| a == "--notes") {
+        return "notes".into();
+    }
     if args.iter().any(|a| a == "--new") {
         return "new".into();
     }
@@ -48,6 +72,19 @@ pub fn to_message(req: &str) -> Option<Message> {
         "show" => Some(Message::Ext(Ext::Show)),
         "new" => Some(Message::Ext(Ext::NewEvent)),
         "event" => parts.next()?.parse().ok().map(|id| Message::Ext(Ext::OpenEvent(id))),
+        "notes" => Some(Message::Ext(Ext::ShowNotes)),
+        "note-new" => Some(Message::Ext(Ext::NoteNew)),
+        "note-set" => {
+            let id = parts.next()?.parse().ok()?;
+            Some(Message::Ext(Ext::NoteSet(id, percent_decode(parts.next().unwrap_or("")))))
+        }
+        "note-color" => {
+            let id = parts.next()?.parse().ok()?;
+            let c = u32::from_str_radix(parts.next()?.trim_start_matches('#'), 16).ok()?;
+            Some(Message::Ext(Ext::NoteColor(id, c)))
+        }
+        "note-delete" => parts.next()?.parse().ok().map(|id| Message::Ext(Ext::NoteDelete(id))),
+        "note-pin" => parts.next()?.parse().ok().map(|id| Message::Ext(Ext::NotePin(id))),
         _ => None,
     }
 }
@@ -67,4 +104,39 @@ pub fn listen() {
             }
         }
     });
+}
+
+
+/// Decodes the widget's text, sent as encodeURIComponent output so it fits
+/// in one shell word (spaces, quotes and new lines all arrive as %XX).
+pub fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn note_requests() {
+        assert_eq!(percent_decode("Buy%20milk%0A%E2%80%A2%20eggs%20%27fresh%27"), "Buy milk\n• eggs 'fresh'");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert!(matches!(to_message("note-set 4 Hi%20there"), Some(Message::Ext(Ext::NoteSet(4, ref t))) if t == "Hi there"));
+        assert!(matches!(to_message("note-color 4 #f8bbd0"), Some(Message::Ext(Ext::NoteColor(4, 0xF8BBD0)))));
+        assert!(matches!(to_message("note-delete 9"), Some(Message::Ext(Ext::NoteDelete(9)))));
+        assert!(matches!(to_message("note-new"), Some(Message::Ext(Ext::NoteNew))));
+    }
 }
