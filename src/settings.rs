@@ -5,8 +5,20 @@ use serde::{Deserialize, Serialize};
 /// Sign-in app credentials baked in at build time, so users only see a
 /// tr("Sign in") button. Set these environment variables when running
 /// `cargo build` (see oauth.env.example).
-pub const BUILTIN_GOOGLE_ID: Option<&str> = option_env!("CALVISTA_GOOGLE_CLIENT_ID");
-pub const BUILTIN_GOOGLE_SECRET: Option<&str> = option_env!("CALVISTA_GOOGLE_CLIENT_SECRET");
+/// Calvista's own Google sign-in keys, so every build can sign in to Google.
+/// (Google treats a desktop app's client secret as not confidential.)
+/// CALVISTA_GOOGLE_CLIENT_ID / _SECRET at build time (oauth.env) override them.
+const DEFAULT_GOOGLE_ID: &str = "230925726572-3k27964kbifeeuerkktef7o4pnofe67n.apps.googleusercontent.com";
+const DEFAULT_GOOGLE_SECRET: &str = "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";
+
+pub const BUILTIN_GOOGLE_ID: Option<&str> = match option_env!("CALVISTA_GOOGLE_CLIENT_ID") {
+    Some(v) => Some(v),
+    None => Some(DEFAULT_GOOGLE_ID),
+};
+pub const BUILTIN_GOOGLE_SECRET: Option<&str> = match option_env!("CALVISTA_GOOGLE_CLIENT_SECRET") {
+    Some(v) => Some(v),
+    None => Some(DEFAULT_GOOGLE_SECRET),
+};
 pub const BUILTIN_MS_ID: Option<&str> = option_env!("CALVISTA_MS_CLIENT_ID");
 
 fn builtin(v: Option<&str>) -> String {

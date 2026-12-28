@@ -79,7 +79,7 @@ Google requires each desktop app to have its own OAuth client:
 
 ### Skip the client ID boxes (built-in credentials)
 
-Copy `oauth.env.example` to `oauth.env`, put your Google client ID and secret (and Microsoft application ID) in it, then run `./install.sh`. It builds Calvista with those values inside, so the Google and Outlook options become a plain **Sign in** button, on any computer you install that build on. `oauth.env` is git-ignored, so the values don't end up in your repo.
+Calvista's Google sign-in keys are built into the code, so `git clone https://github.com/mrichman45/Calvista.git && cd Calvista && ./install.sh` gives you a Calvista where Google is a plain **Sign in** button, with no extra files. To use different keys (or add a Microsoft application ID), copy `oauth.env.example` to `oauth.env`, fill it in, and run `./install.sh`; values there override the built-in ones.
 
 Once you've entered a client ID in the app, it is also remembered, and the boxes stay hidden for later accounts.
 

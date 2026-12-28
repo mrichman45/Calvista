@@ -28,7 +28,6 @@ elif [ -n "$ENVFILE" ]; then
     BIN=target/release/calvista
 elif [ -x ./calvista ]; then
     BIN=./calvista
-    echo "Note: no oauth.env found; Google sign-in will ask for a client ID."
 else
     command -v cargo >/dev/null || { echo "Rust is needed to build: sudo pacman -S rust"; exit 1; }
     cargo build --release
