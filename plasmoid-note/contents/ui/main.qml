@@ -16,6 +16,9 @@ PlasmoidItem {
     property bool everFound: false   // false until Calvista has the note
     property bool running: true
     property bool confirmDelete: false
+    // True while the text box has the cursor. (The text box lives inside
+    // fullRepresentation, which code up here can't refer to by its id.)
+    property bool typing: false
     readonly property var paper: ["#fff59d", "#f8bbd0", "#b3e5fc", "#d1c4e9", "#ffcc80"]
     readonly property string ink: "#2b2b2b"
     // Plasma doesn't always have ~/.local/bin on its PATH, so look there first.
@@ -60,7 +63,7 @@ PlasmoidItem {
                 } catch (e) { disconnectSource(source); return; }
                 if (found) {
                     // Keep what's being typed; take everything else.
-                    if (!area.activeFocus || !root.note) root.note = found;
+                    if (!root.typing || !root.note) root.note = found;
                     else root.note = Object.assign({}, found, { text: root.note.text });
                     root.everFound = true;
                 } else if (!root.everFound) {
@@ -159,7 +162,10 @@ PlasmoidItem {
                     placeholderTextColor: "#80000000"
                     background: null
                     onTextChanged: if (activeFocus) pause.restart()
-                    onActiveFocusChanged: if (!activeFocus && root.note && text !== root.note.text) root.save(text)
+                    onActiveFocusChanged: {
+                        root.typing = activeFocus;
+                        if (!activeFocus && root.note && text !== root.note.text) root.save(text);
+                    }
                     Timer { id: pause; interval: 1200; onTriggered: if (root.note && area.text !== root.note.text) root.save(area.text) }
                 }
 

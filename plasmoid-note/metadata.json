@@ -5,7 +5,7 @@
         "Description": "One sticky note on your desktop, kept in Calvista",
         "Icon": "calvista",
         "Category": "Utilities",
-        "Version": "1.7",
+        "Version": "1.7.1",
         "License": "MIT",
         "Authors": [{ "Name": "Calvista" }]
     },
