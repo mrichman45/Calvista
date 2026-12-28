@@ -45,9 +45,9 @@ touch "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 gtk-update-icon-cache -q -t -f "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
-# Plasma widgets (KDE only): right-click the desktop or panel → Add Widgets → "Calvista Agenda" or "Calvista Notes".
+# Plasma widgets (KDE only): right-click the desktop or panel → Add Widgets → "Calvista Agenda", "Calvista Notes" or "Calvista Sticky Note".
 if command -v kpackagetool6 >/dev/null; then
-    for w in plasmoid plasmoid-notes; do
+    for w in plasmoid plasmoid-notes plasmoid-note; do
         kpackagetool6 -t Plasma/Applet -u "$w" >/dev/null 2>&1 || kpackagetool6 -t Plasma/Applet -i "$w" >/dev/null 2>&1 || true
     done
 fi

@@ -321,6 +321,7 @@ pub enum Ext {
     NoteColor(i64, u32),
     NoteDelete(i64),
     NotePin(i64),
+    NoteForKey(String),
 }
 
 #[derive(Debug, Clone)]
@@ -443,6 +444,8 @@ pub enum Message {
     NoteTogglePin(i64),
     NoteRemove(i64),
     NoteUndo,
+    NoteToDesktop(i64),
+    NoteToDesktopDone(Result<bool, String>),
     ReauthDone(i64, Result<(), String>),
     SyncDone(Vec<String>),
     Tick,
@@ -701,7 +704,7 @@ impl App {
         let notes: Vec<serde_json::Value> = self
             .notes
             .iter()
-            .map(|n| serde_json::json!({"id": n.id, "text": n.text, "color": format!("#{:06x}", n.color), "pinned": n.pinned}))
+            .map(|n| serde_json::json!({"id": n.id, "key": n.key, "text": n.text, "color": format!("#{:06x}", n.color), "pinned": n.pinned}))
             .collect();
         let j = serde_json::json!({"notes": notes, "updated": chrono::Utc::now().timestamp()});
         let path = crate::store::data_dir().join("notes.json");
@@ -2394,6 +2397,17 @@ impl App {
                 self.store.delete_note(id);
                 self.reload_notes();
             }
+            Message::NoteToDesktop(id) => {
+                let Some(key) = self.notes.iter().find(|n| n.id == id).map(|n| n.key.clone()) else { return Task::none() };
+                return Task::perform(crate::desktop::put_note(key), |r| Message::NoteToDesktopDone(r.map_err(|e| e.to_string())));
+            }
+            Message::NoteToDesktopDone(r) => {
+                self.status = match r {
+                    Ok(true) => tr("The note is on your desktop.").to_string(),
+                    Ok(false) => tr("That note is already on your desktop.").to_string(),
+                    Err(e) => format!("{}: {e}", tr("Couldn't put the note on the desktop (this needs KDE Plasma, with widgets unlocked)")),
+                };
+            }
             Message::NoteUndo => {
                 if let Some(n) = self.deleted_note.take() {
                     self.store.restore_note(&n);
@@ -2798,6 +2812,13 @@ impl App {
                 }
                 Ext::NoteDelete(id) => return self.update(Message::NoteRemove(id)),
                 Ext::NotePin(id) => return self.update(Message::NoteTogglePin(id)),
+                Ext::NoteForKey(key) => {
+                    // A single-note widget was added: give it a fresh note.
+                    if !self.notes.iter().any(|n| n.key == key) {
+                        self.store.add_note_with_key("", crate::model::NOTE_COLORS[0], &key);
+                        self.reload_notes();
+                    }
+                }
                 Ext::OpenEvent(id) => {
                     let t = self.open_window();
                     let n = self.update(Message::OpenEvent(id));

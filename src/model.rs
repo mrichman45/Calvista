@@ -338,6 +338,8 @@ pub struct Note {
     pub color: u32,
     pub pinned: bool,
     pub updated: i64,
+    /// Lasting name a desktop widget uses to find its note.
+    pub key: String,
 }
 
 /// Sticky-note paper colors (no green).

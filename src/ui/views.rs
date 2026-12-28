@@ -1049,14 +1049,13 @@ fn note_card<'a>(n: &'a crate::model::Note, content: &'a iced::widget::text_edit
         .style(style::tooltip_style)
         .into()
     };
-    let head = row![
-        dots,
-        horizontal_space(),
-        small(if n.pinned { "★" } else { "☆" }, Message::NoteTogglePin(id), if n.pinned { "Unpin" } else { "Pin to the top" }),
-        small("×", Message::NoteRemove(id), "Delete note"),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
+    let mut head = row![dots, horizontal_space()].spacing(4).align_y(Alignment::Center);
+    if on_kde() {
+        head = head.push(small("❐", Message::NoteToDesktop(id), "Put on the desktop as its own sticky note"));
+    }
+    let head = head
+        .push(small(if n.pinned { "★" } else { "☆" }, Message::NoteTogglePin(id), if n.pinned { "Unpin" } else { "Pin to the top" }))
+        .push(small("×", Message::NoteRemove(id), "Delete note"));
     let editor = iced::widget::text_editor(content)
         .placeholder(tr("Write a note…"))
         .on_action(move |a| Message::NoteEdit(id, a))
@@ -1086,4 +1085,10 @@ fn note_card<'a>(n: &'a crate::model::Note, content: &'a iced::widget::text_edit
             text_color: Some(ink),
         })
         .into()
+}
+
+
+/// KDE Plasma, where notes can go on the desktop as widgets.
+fn on_kde() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").map(|d| d.to_ascii_uppercase().contains("KDE")).unwrap_or(false)
 }

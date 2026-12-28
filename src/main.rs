@@ -2,6 +2,7 @@
 
 mod app;
 mod bus;
+mod desktop;
 mod i18n;
 mod instance;
 mod notify;

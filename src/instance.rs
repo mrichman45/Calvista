@@ -34,6 +34,9 @@ pub fn request_from_args() -> String {
     if let Some(v) = after("--note-color", 2) {
         return format!("note-color {} {}", v[0], v[1]);
     }
+    if let Some(v) = after("--note-for", 1) {
+        return format!("note-for {}", v[0]);
+    }
     if let Some(v) = after("--note-delete", 1) {
         return format!("note-delete {}", v[0]);
     }
@@ -84,6 +87,10 @@ pub fn to_message(req: &str) -> Option<Message> {
             Some(Message::Ext(Ext::NoteColor(id, c)))
         }
         "note-delete" => parts.next()?.parse().ok().map(|id| Message::Ext(Ext::NoteDelete(id))),
+        "note-for" => {
+            let key: String = parts.next()?.chars().filter(|c| c.is_ascii_alphanumeric()).take(40).collect();
+            (!key.is_empty()).then(|| Message::Ext(Ext::NoteForKey(key)))
+        }
         "note-pin" => parts.next()?.parse().ok().map(|id| Message::Ext(Ext::NotePin(id))),
         _ => None,
     }
@@ -138,5 +145,7 @@ mod tests {
         assert!(matches!(to_message("note-color 4 #f8bbd0"), Some(Message::Ext(Ext::NoteColor(4, 0xF8BBD0)))));
         assert!(matches!(to_message("note-delete 9"), Some(Message::Ext(Ext::NoteDelete(9)))));
         assert!(matches!(to_message("note-new"), Some(Message::Ext(Ext::NoteNew))));
+        assert!(matches!(to_message("note-for ab12cd"), Some(Message::Ext(Ext::NoteForKey(ref k))) if k == "ab12cd"));
+        assert!(to_message("note-for ;;").is_none(), "keys are letters and digits only");
     }
 }

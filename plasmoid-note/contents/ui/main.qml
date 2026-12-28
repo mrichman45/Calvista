@@ -1,0 +1,193 @@
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.components as PlasmaComponents
+import org.kde.plasma.plasma5support as P5Support
+import org.kde.kirigami as Kirigami
+
+// One sticky note, kept by Calvista. Each widget remembers its note by a
+// key; a widget added by hand gets a fresh note of its own.
+PlasmoidItem {
+    id: root
+    readonly property string key: Plasmoid.configuration.noteKey
+    property var note: null          // {id, key, text, color, pinned}
+    property bool everFound: false   // false until Calvista has the note
+    property bool running: true
+    property bool confirmDelete: false
+    readonly property var paper: ["#fff59d", "#f8bbd0", "#b3e5fc", "#d1c4e9", "#ffcc80"]
+    readonly property string ink: "#2b2b2b"
+    // Plasma doesn't always have ~/.local/bin on its PATH, so look there first.
+    readonly property string bin: 'c="$HOME/.local/bin/calvista"; [ -x "$c" ] || c=/usr/bin/calvista; [ -x "$c" ] || c=calvista; "$c"'
+
+    Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
+    preferredRepresentation: Plasmoid.formFactor === PlasmaCore.Types.Planar ? fullRepresentation : compactRepresentation
+    toolTipMainText: "Sticky note"
+    toolTipSubText: note ? note.text.split("\n")[0] : ""
+
+    function run(args) {
+        exec.connectSource(root.bin + " " + args + " >/dev/null 2>&1 & #" + Date.now());
+    }
+    function save(text) {
+        if (!root.note) return;
+        run("--note-set " + root.note.id + " '" + encodeURIComponent(text).replace(/'/g, "%27") + "'");
+    }
+    function newKey() {
+        return Math.random().toString(16).slice(2, 10) + Date.now().toString(16);
+    }
+
+    Component.onCompleted: {
+        if (!root.key) {
+            Plasmoid.configuration.noteKey = newKey();
+        }
+    }
+    onKeyChanged: if (root.key) run("--note-for " + root.key)
+
+    P5Support.DataSource {
+        id: exec
+        engine: "executable"
+        connectedSources: []
+        onNewData: (source, data) => {
+            const out = (data["stdout"] || "");
+            if (source.indexOf("#alive") >= 0) {
+                root.running = out.trim() === "yes";
+            } else if (source.indexOf("notes.json") >= 0 && root.key) {
+                let found = null;
+                try {
+                    const list = JSON.parse(out).notes || [];
+                    for (let i = 0; i < list.length; i++) if (list[i].key === root.key) found = list[i];
+                } catch (e) { disconnectSource(source); return; }
+                if (found) {
+                    // Keep what's being typed; take everything else.
+                    if (!area.activeFocus || !root.note) root.note = found;
+                    else root.note = Object.assign({}, found, { text: root.note.text });
+                    root.everFound = true;
+                } else if (!root.everFound) {
+                    root.run("--note-for " + root.key);   // not made yet: ask again
+                } else {
+                    root.note = null;                     // deleted in Calvista
+                }
+            }
+            disconnectSource(source);
+        }
+    }
+    Timer {
+        interval: 2000; running: true; repeat: true; triggeredOnStart: true
+        onTriggered: exec.connectSource('cat "${XDG_DATA_HOME:-$HOME/.local/share}/calvista/notes.json" 2>/dev/null #' + Date.now())
+    }
+    Timer {
+        interval: 10000; running: true; repeat: true; triggeredOnStart: true
+        onTriggered: exec.connectSource('pgrep -u "$(id -u)" -x calvista >/dev/null && echo yes || echo no #alive' + Date.now())
+    }
+
+    compactRepresentation: MouseArea {
+        onClicked: root.expanded = !root.expanded
+        Kirigami.Icon { anchors.fill: parent; source: "calvista" }
+    }
+
+    fullRepresentation: Item {
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 9
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 8
+        Layout.preferredWidth: Kirigami.Units.gridUnit * 14
+        Layout.preferredHeight: Kirigami.Units.gridUnit * 13
+
+        Kirigami.ShadowedRectangle {
+            anchors.fill: parent
+            anchors.margins: Kirigami.Units.smallSpacing
+            radius: 4
+            color: root.note ? root.note.color : "#fff59d"
+            shadow.size: 10
+            shadow.yOffset: 2
+            shadow.color: Qt.rgba(0, 0, 0, 0.35)
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing * 2
+                spacing: 4
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 5
+                    visible: root.note !== null
+                    Repeater {
+                        model: root.paper
+                        delegate: Rectangle {
+                            required property string modelData
+                            width: 13; height: 13; radius: 7
+                            color: modelData
+                            border.color: "#55000000"
+                            border.width: root.note && modelData === root.note.color ? 2 : 1
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.run("--note-color " + root.note.id + " " + parent.modelData.replace("#", ""))
+                            }
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    QQC2.Label {
+                        text: root.confirmDelete ? "Delete?" : "×"
+                        font.pixelSize: root.confirmDelete ? 13 : 18
+                        font.bold: root.confirmDelete
+                        color: root.ink
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (!root.confirmDelete) { root.confirmDelete = true; undoConfirm.restart(); return; }
+                                root.run("--note-delete " + root.note.id);
+                                const remove = Plasmoid.internalAction("remove");
+                                if (remove) remove.trigger();
+                            }
+                        }
+                        Timer { id: undoConfirm; interval: 3000; onTriggered: root.confirmDelete = false }
+                    }
+                }
+
+                QQC2.TextArea {
+                    id: area
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: root.note !== null
+                    text: root.note ? root.note.text : ""
+                    wrapMode: TextEdit.Wrap
+                    color: root.ink
+                    selectionColor: "#33000000"
+                    selectedTextColor: root.ink
+                    placeholderText: "Write a note…"
+                    placeholderTextColor: "#80000000"
+                    background: null
+                    onTextChanged: if (activeFocus) pause.restart()
+                    onActiveFocusChanged: if (!activeFocus && root.note && text !== root.note.text) root.save(text)
+                    Timer { id: pause; interval: 1200; onTriggered: if (root.note && area.text !== root.note.text) root.save(area.text) }
+                }
+
+                // The note was deleted in Calvista.
+                ColumnLayout {
+                    visible: root.note === null && root.everFound
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    QQC2.Label { text: "This note was deleted in Calvista."; color: root.ink; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    QQC2.Button { text: "Start a new note"; onClicked: { root.everFound = false; Plasmoid.configuration.noteKey = root.newKey(); } }
+                    QQC2.Button { text: "Remove this widget"; onClicked: { const r = Plasmoid.internalAction("remove"); if (r) r.trigger(); } }
+                    Item { Layout.fillHeight: true }
+                }
+
+                // Waiting for Calvista.
+                QQC2.Label {
+                    visible: root.note === null && !root.everFound
+                    text: root.running ? "Making a new note…" : "Calvista isn't running."
+                    color: root.ink
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                }
+                QQC2.Button {
+                    visible: !root.running
+                    text: "Start Calvista"
+                    onClicked: { root.run("--hidden"); root.running = true; }
+                }
+            }
+        }
+    }
+}

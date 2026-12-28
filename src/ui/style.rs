@@ -384,7 +384,7 @@ mod color_tests {
 pub const SYMBOLS: iced::Font = iced::Font::with_name("Calvista Symbols");
 
 fn is_symbol(c: char) -> bool {
-    "‹›←↑→↓★☆☐☑☒⚠✓✔✕✗✘▾▸▴◂⚙☰".contains(c)
+    "‹›←↑→↓★☆☐☑☒⚠✓✔✕✗✘▾▸▴◂⚙☰❐".contains(c)
 }
 
 /// Text whose symbols (arrows, ✓, ⚠, ▾ …) are drawn with the built-in symbol

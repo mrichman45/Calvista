@@ -19,7 +19,7 @@ A fast native Linux calendar written in Rust that puts all your calendars in one
   - new invitations arrive within a minute with a desktop notification that has Accept / Maybe / Decline buttons
 - **Video calls:** one click adds a Google Meet or Teams link, and a **Join** button appears for Meet / Teams / Zoom / Webex links
 - **Background:** runs from the **system tray**, so closing the window keeps reminders and invitations coming, and can **start at login**
-- **Sticky notes:** a Notes board in Calvista (five paper colors, pin to top, Undo delete, saved as you type) and a **Calvista Notes** desktop widget that shows and edits the same notes
+- **Sticky notes:** a Notes board in Calvista (five paper colors, pin to top, Undo delete, saved as you type) and two desktop widgets: **Calvista Sticky Note** (one note per widget, drawn as the paper note; add it as often as you like, or press ❐ on a note in Calvista to put that note on the desktop) and **Calvista Notes** (all notes in one panel)
 - **Morning summary:** an optional notification at the time you choose listing the day's events and tasks due (Settings → General)
 - **Starts at login:** the installer turns this on (Calvista waits in the tray, no window); turn it off in Settings → General and later installs leave it off
 - **Working hours:** hours outside your working day, and weekends, are shaded in Day and Week views (Settings → General)

@@ -88,21 +88,34 @@ impl Store {
     // ------------------------------------------------------------ notes
     pub fn notes(&self) -> Vec<crate::model::Note> {
         let c = self.c();
-        let Ok(mut st) = c.prepare("SELECT id, text, color, pinned, updated FROM notes ORDER BY pinned DESC, updated DESC") else {
+        // Older notes get their key the first time they're read.
+        let _ = c.execute("UPDATE notes SET key = lower(hex(randomblob(8))) WHERE key = ''", []);
+        let Ok(mut st) = c.prepare("SELECT id, text, color, pinned, updated, key FROM notes ORDER BY pinned DESC, updated DESC") else {
             return vec![];
         };
         st.query_map([], |r| {
-            Ok(crate::model::Note { id: r.get(0)?, text: r.get(1)?, color: r.get::<_, i64>(2)? as u32, pinned: r.get::<_, i64>(3)? != 0, updated: r.get(4)? })
+            Ok(crate::model::Note {
+                id: r.get(0)?,
+                text: r.get(1)?,
+                color: r.get::<_, i64>(2)? as u32,
+                pinned: r.get::<_, i64>(3)? != 0,
+                updated: r.get(4)?,
+                key: r.get(5)?,
+            })
         })
         .map(|it| it.flatten().collect())
         .unwrap_or_default()
     }
 
     pub fn add_note(&self, text: &str, color: u32) -> i64 {
+        self.add_note_with_key(text, color, &uuid::Uuid::new_v4().simple().to_string()[..16])
+    }
+
+    pub fn add_note_with_key(&self, text: &str, color: u32, key: &str) -> i64 {
         let c = self.c();
         let _ = c.execute(
-            "INSERT INTO notes(text, color, pinned, updated) VALUES(?1, ?2, 0, ?3)",
-            rusqlite::params![text, color as i64, chrono::Utc::now().timestamp()],
+            "INSERT INTO notes(text, color, pinned, updated, key) VALUES(?1, ?2, 0, ?3, ?4)",
+            rusqlite::params![text, color as i64, chrono::Utc::now().timestamp(), key],
         );
         c.last_insert_rowid()
     }
@@ -110,8 +123,8 @@ impl Store {
     /// Puts a note back (after "Undo"), with its old id.
     pub fn restore_note(&self, n: &crate::model::Note) {
         let _ = self.c().execute(
-            "INSERT OR REPLACE INTO notes(id, text, color, pinned, updated) VALUES(?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![n.id, n.text, n.color as i64, n.pinned as i64, n.updated],
+            "INSERT OR REPLACE INTO notes(id, text, color, pinned, updated, key) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![n.id, n.text, n.color as i64, n.pinned as i64, n.updated, n.key],
         );
     }
 
@@ -187,6 +200,8 @@ impl Store {
             "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT NOT NULL, color INTEGER NOT NULL, pinned INTEGER NOT NULL, updated INTEGER NOT NULL)",
             [],
         );
+        // 1.7: a lasting key per note, for single-note desktop widgets.
+        let _ = conn.execute("ALTER TABLE notes ADD COLUMN key TEXT NOT NULL DEFAULT ''", []);
         // Added in 1.2: video-call links.
         let _ = conn.execute("ALTER TABLE events ADD COLUMN meeting_url TEXT", []);
         let _ = conn.execute("ALTER TABLE events ADD COLUMN add_meeting INTEGER", []);
