@@ -378,3 +378,33 @@ mod color_tests {
         assert_eq!(nearest_allowed(0x123456, &[]), 0x123456);
     }
 }
+
+
+/// The built-in symbol font (★ ⚠ ✓ ← …), for symbols some systems lack.
+pub const SYMBOLS: iced::Font = iced::Font::with_name("Calvista Symbols");
+
+fn is_symbol(c: char) -> bool {
+    "‹›←↑→↓★☆☐☑☒⚠✓✔✕✗✘▾▸▴◂⚙☰".contains(c)
+}
+
+/// Text whose symbols (arrows, ✓, ⚠, ▾ …) are drawn with the built-in symbol
+/// font, so they show even where the system's font lacks them.
+pub fn sym_text<'a, M: Clone + 'static>(s: impl Into<String>) -> iced::widget::text::Rich<'a, M, Theme, iced::Renderer> {
+    let s: String = s.into();
+    let mut spans: Vec<iced::widget::text::Span<'a, M, iced::Font>> = Vec::new();
+    let mut run = String::new();
+    let mut run_sym = false;
+    for c in s.chars() {
+        let sym = is_symbol(c);
+        if sym != run_sym && !run.is_empty() {
+            let part = std::mem::take(&mut run);
+            spans.push(if run_sym { iced::widget::span(part).font(SYMBOLS) } else { iced::widget::span(part) });
+        }
+        run_sym = sym;
+        run.push(c);
+    }
+    if !run.is_empty() {
+        spans.push(if run_sym { iced::widget::span(run).font(SYMBOLS) } else { iced::widget::span(run) });
+    }
+    iced::widget::rich_text(spans)
+}

@@ -28,5 +28,8 @@ fn main() -> iced::Result {
         .subscription(app::App::subscription)
         .theme(app::App::theme)
         .antialiasing(true)
+        // Symbols (★ ⚠ ✓ ← …) that some systems' fonts lack; text falls back
+        // to this font for any character the main font doesn't have.
+        .font(include_bytes!("../assets/CalvistaSymbols.ttf").as_slice())
         .run_with(app::App::new)
 }

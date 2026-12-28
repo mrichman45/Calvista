@@ -18,6 +18,11 @@ use std::collections::{BTreeSet, HashSet};
 pub const HOUR_H: f32 = 48.0;
 pub const GUTTER: f32 = 58.0;
 
+/// Muted text that may contain symbols (arrows, ✓ …); see `style::sym_text`.
+pub fn muted_sym<'a>(s: impl Into<String>, size: u16) -> iced::widget::text::Rich<'a, Message, Theme, iced::Renderer> {
+    style::sym_text(s).size(size).style(|t: &Theme| text::Style { color: Some(style::muted(t)) })
+}
+
 pub fn muted_text<'a>(s: impl text::IntoFragment<'a>, size: u16) -> text::Text<'a> {
     text(s).size(size).style(|t: &Theme| text::Style {
         color: Some(style::muted(t)),
@@ -324,7 +329,7 @@ pub fn sidebar(app: &App) -> Element<'_, Message> {
         let mut head = row![muted_text(label, 12).wrapping(Wrapping::None)].spacing(4).align_y(Alignment::Center);
         if let Some(err) = &acct.last_error {
             head = head.push(tooltip(
-                text("⚠").size(12).style(|t: &Theme| text::Style {
+                text("⚠").size(12).font(style::SYMBOLS).style(|t: &Theme| text::Style {
                     color: Some(t.palette().danger),
                 }),
                 container(text(err.clone()).size(12)).padding(6).max_width(320).style(style::card),
@@ -506,7 +511,7 @@ pub fn month_view(app: &App) -> Element<'_, Message> {
                 let shown_tasks = due.len().min(max_chips.saturating_sub(1).max(if occs.is_empty() { max_chips } else { 0 }));
                 for t in due.iter().take(shown_tasks) {
                     col = col.push(
-                        button(text(format!("☐ {}", t.title)).size(12).wrapping(Wrapping::None))
+                        button(style::sym_text(format!("☐ {}", t.title)).size(12).wrapping(Wrapping::None))
                             .on_press(Message::OpenTask(t.id))
                             .width(Fill)
                             .height(19)
@@ -977,7 +982,7 @@ pub fn notes_view(app: &App) -> Element<'_, Message> {
         bar = bar.push(button(text(tr("Undo delete")).size(14)).on_press(Message::NoteUndo).style(button::secondary));
     }
     bar = bar.push(
-        text(tr("Notes also show on your desktop: right-click the desktop → Add Widgets → \"Calvista Notes\"."))
+        style::sym_text(tr("Notes also show on your desktop: right-click the desktop → Add Widgets → \"Calvista Notes\"."))
             .size(12)
             .style(|t: &Theme| text::Style { color: Some(style::muted(t)) }),
     );
@@ -1032,7 +1037,7 @@ fn note_card<'a>(n: &'a crate::model::Note, content: &'a iced::widget::text_edit
     }
     let small = move |label: &'static str, msg: Message, tip: &'static str| -> Element<'a, Message> {
         tooltip(
-            button(text(label).size(14).color(ink)).on_press(msg).padding([0, 6]).style(|_: &Theme, st: button::Status| button::Style {
+            button(text(label).size(14).color(ink).font(style::SYMBOLS)).on_press(msg).padding([0, 6]).style(|_: &Theme, st: button::Status| button::Style {
                 background: matches!(st, button::Status::Hovered).then(|| iced::Color::from_rgba8(0, 0, 0, 0.08).into()),
                 border: iced::border::rounded(4),
                 ..Default::default()

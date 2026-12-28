@@ -2,7 +2,7 @@ use super::editor::{DateField, EdMsg, Editor, Reminder, Repeat, RepeatEnd};
 #[allow(unused_imports)]
 use crate::i18n::{t as tr, LFormat};
 use super::style;
-use super::views::{iso_week, mini_month, muted_text, Mini};
+use super::views::{iso_week, mini_month, muted_sym, muted_text, Mini};
 use crate::app::*;
 use crate::model::{AccountKind, PartStat};
 use crate::settings::{FirstDay, ThemeMode};
@@ -378,7 +378,7 @@ fn details<'a>(app: &'a App, d: &'a Details) -> Element<'a, Message> {
             }
             actions = actions
                 .push(button(text(tr("Duplicate")).size(14)).on_press(Message::Duplicate).style(button::secondary))
-                .push(button(text(tr("Share ▾")).size(14)).on_press(Message::ToggleShare).style(button::secondary))
+                .push(button(style::sym_text(tr("Share ▾")).size(14)).on_press(Message::ToggleShare).style(button::secondary))
                 .push(horizontal_space())
                 .push(button(text(tr("Close")).size(14)).on_press(Message::CloseModal).style(button::text));
             col = col.push(actions);
@@ -552,7 +552,7 @@ fn editor<'a>(app: &'a App, ed: &'a Editor) -> Element<'a, Message> {
         rems = rems.push(
             row![
                 pick_list(Reminder::options()[1..].to_vec(), Some(*r), move |r| Message::Ed(EdMsg::ReminderAt(i, r))).width(220),
-                button(text("✕").size(13)).on_press(Message::Ed(EdMsg::RemoveReminder(i))).style(button::text).padding([2, 8]),
+                button(text("✕").size(13).font(style::SYMBOLS)).on_press(Message::Ed(EdMsg::RemoveReminder(i))).style(button::text).padding([2, 8]),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -666,7 +666,7 @@ fn editor<'a>(app: &'a App, ed: &'a Editor) -> Element<'a, Message> {
                             } else {
                                 format!("✓ {who} is free then. Busy: {slots}")
                             };
-                            text(msg)
+                            style::sym_text(msg)
                                 .size(13)
                                 .style(move |t: &Theme| text::Style {
                                     color: Some(if clash { t.palette().danger } else { t.palette().success }),
@@ -923,11 +923,11 @@ fn settings<'a>(app: &'a App, tab: SettingsTab) -> Element<'a, Message> {
                     ]
                     .spacing(8),
                 ))
-                .push(muted_text(
+                .push(muted_sym(
                     "Birthdays: export your contacts as a .vcf file (Google Contacts → Export → vCard, or from your phone). Google accounts also show Google's own Birthdays calendar when it's turned on in Google Calendar.",
                     12,
                 ))
-                .push(muted_text(
+                .push(muted_sym(
                     tr("Shortcuts: ←/→ previous/next · T today · D W M Y L views · N new event · Ctrl+F search · Esc close"),
                     12,
                 ));
@@ -1165,7 +1165,7 @@ fn add_account<'a>(a: &'a AddAccount) -> Element<'a, Message> {
     let mut col = Column::new().spacing(12);
     col = col.push(
         row![
-            button(text(tr("‹ Back")).size(14)).on_press(Message::AddProvider(None)).style(button::text).padding(0),
+            button(style::sym_text(tr("‹ Back")).size(14)).on_press(Message::AddProvider(None)).style(button::text).padding(0),
             text(p.label()).size(20)
         ]
         .spacing(12)
@@ -1173,7 +1173,7 @@ fn add_account<'a>(a: &'a AddAccount) -> Element<'a, Message> {
     );
     let hide_help = matches!(p, Provider::Google | Provider::Microsoft) && !a.show_client;
     if !p.help().is_empty() && !hide_help {
-        col = col.push(muted_text(p.help(), 13));
+        col = col.push(muted_sym(tr(p.help()), 13));
     }
     let input = |ph: &'a str, v: &'a str, f: Field| text_input(ph, v).on_input(move |s| Message::AddField(f, s)).padding(8);
     if p == Provider::Holidays {
