@@ -548,6 +548,8 @@ impl App {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
         crate::i18n::set_language(&settings.language);
+        // The installer (or System Settings → Autostart) may have changed it.
+        settings.autostart = crate::settings::autostart_enabled();
         if !settings.migrated_1_1 {
             // 1.1: sync every minute so new invitations show up quickly.
             if settings.sync_minutes == 15 {

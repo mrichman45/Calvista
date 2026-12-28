@@ -213,14 +213,45 @@ fn autostart_path() -> Option<std::path::PathBuf> {
     dirs::config_dir().map(|d| d.join("autostart").join("calvista.desktop"))
 }
 
+/// Left behind when the user turns "Start at login" off, so the installer
+/// doesn't turn it back on.
+fn autostart_off_marker() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|d| d.join("calvista").join("autostart-off"))
+}
+
+/// Whether Calvista is in the desktop's start-at-login list right now.
+pub fn autostart_enabled() -> bool {
+    autostart_path().map(|p| p.exists()).unwrap_or(false)
+}
+
+/// The installed program, not a copy run from a download folder or one
+/// replaced by an update (Linux then reports the old path with " (deleted)").
+fn installed_exe() -> String {
+    let home = dirs::home_dir().unwrap_or_default();
+    for p in [home.join(".local/bin/calvista"), std::path::PathBuf::from("/usr/bin/calvista")] {
+        if p.exists() {
+            return p.to_string_lossy().to_string();
+        }
+    }
+    std::env::current_exe()
+        .map(|e| e.to_string_lossy().trim_end_matches(" (deleted)").to_string())
+        .unwrap_or_else(|_| "calvista".into())
+}
+
 /// Adds or removes Calvista from the desktop's "start at login" list.
 pub fn set_autostart(on: bool) -> std::io::Result<()> {
     let Some(p) = autostart_path() else { return Ok(()) };
+    if let Some(m) = autostart_off_marker() {
+        if on {
+            let _ = std::fs::remove_file(&m);
+        } else if let Some(dir) = m.parent() {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(&m, "Start at login was turned off in Calvista's settings.\n");
+        }
+    }
     if on {
         std::fs::create_dir_all(p.parent().unwrap())?;
-        let exe = std::env::current_exe()
-            .map(|e| e.to_string_lossy().to_string())
-            .unwrap_or_else(|_| "calvista".into());
+        let exe = installed_exe();
         std::fs::write(
             &p,
             format!(
@@ -246,4 +277,26 @@ fn default_work_start() -> u32 {
 }
 fn default_work_end() -> u32 {
     17
+}
+
+#[cfg(test)]
+mod autostart_tests {
+    use super::*;
+    #[test]
+    fn toggle_and_installer_marker() {
+        let dir = std::env::temp_dir().join(format!("cv-autostart-{}", std::process::id()));
+        // Only this test reads the config folder, so changing it here is safe.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &dir) };
+        set_autostart(true).unwrap();
+        assert!(autostart_enabled());
+        let entry = std::fs::read_to_string(dir.join("autostart/calvista.desktop")).unwrap();
+        assert!(entry.contains("--hidden") && !entry.contains("(deleted)"));
+        assert!(!dir.join("calvista/autostart-off").exists());
+        set_autostart(false).unwrap();
+        assert!(!autostart_enabled());
+        assert!(dir.join("calvista/autostart-off").exists(), "tells the installer to leave it off");
+        set_autostart(true).unwrap();
+        assert!(autostart_enabled() && !dir.join("calvista/autostart-off").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

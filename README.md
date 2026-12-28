@@ -21,6 +21,7 @@ A fast native Linux calendar written in Rust that puts all your calendars in one
 - **Background:** runs from the **system tray**, so closing the window keeps reminders and invitations coming, and can **start at login**
 - **Sticky notes:** a Notes board in Calvista (five paper colors, pin to top, Undo delete, saved as you type) and a **Calvista Notes** desktop widget that shows and edits the same notes
 - **Morning summary:** an optional notification at the time you choose listing the day's events and tasks due (Settings → General)
+- **Starts at login:** the installer turns this on (Calvista waits in the tray, no window); turn it off in Settings → General and later installs leave it off
 - **Working hours:** hours outside your working day, and weekends, are shaded in Day and Week views (Settings → General)
 - **Tasks:** local lists, CalDAV tasks (Nextcloud, iCloud and others), Google Tasks, Microsoft To Do and Exchange (Outlook) tasks
 - **Calendars:** create, rename and delete them on Google, Outlook, Exchange and CalDAV servers; every calendar in an Exchange mailbox syncs, with notes and invitees

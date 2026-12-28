@@ -52,6 +52,17 @@ if command -v kpackagetool6 >/dev/null; then
         kpackagetool6 -t Plasma/Applet -u "$w" >/dev/null 2>&1 || kpackagetool6 -t Plasma/Applet -i "$w" >/dev/null 2>&1 || true
     done
 fi
+# Start at login (in the tray, no window), unless it was turned off in
+# Calvista's settings. Rewritten each time so it points at this install.
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [ ! -f "$CFG/calvista/autostart-off" ]; then
+    mkdir -p "$CFG/autostart"
+    printf '%s\n' "[Desktop Entry]" "Type=Application" "Name=Calvista" "Comment=Calendar" \
+        "Exec=$HOME/.local/bin/calvista --hidden" "Icon=calvista" "Terminal=false" \
+        "X-GNOME-Autostart-enabled=true" > "$CFG/autostart/calvista.desktop"
+    echo "Calvista will start at login (turn this off in Settings → General)."
+fi
+
 # A copy already running (it keeps going in the tray) would hide the update.
 if pgrep -x calvista >/dev/null 2>&1; then
     pkill -x calvista || true
