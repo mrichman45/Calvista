@@ -151,6 +151,10 @@ PlasmoidItem {
                                 text: card.modelData.text
                                 wrapMode: TextEdit.Wrap
                                 color: "#2b2b2b"
+                                // Not the desktop's accent color (green here): a soft
+                                // shade that suits every paper color.
+                                selectionColor: "#33000000"
+                                selectedTextColor: "#2b2b2b"
                                 placeholderText: "Write a note…"
                                 placeholderTextColor: "#80000000"
                                 background: null
