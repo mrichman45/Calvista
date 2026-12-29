@@ -36,6 +36,37 @@ PlasmoidItem {
         if (!root.note) return;
         run("--note-set " + root.note.id + " '" + encodeURIComponent(text).replace(/'/g, "%27") + "'");
     }
+    // Moving without edit mode: the desktop holds each widget in a container
+    // with its own editMode switch. While the pointer is on the grip we turn
+    // it on for this note only, so Plasma's own drag moves (and remembers)
+    // it; off the grip it goes back to normal so typing still works.
+    function holder() {
+        let p = root.parent;
+        while (p) {
+            if ("editMode" in p && "dragActive" in p) return p;
+            p = p.parent;
+        }
+        return null;
+    }
+    property bool overGrip: false
+    function setMovable(on) {
+        root.overGrip = on;
+        const h = holder();
+        if (!h) return;
+        if (on) h.editMode = true;
+        else if (!h.dragActive) h.editMode = false;
+        else settle.restart();            // still dragging: check again shortly
+    }
+    Timer {
+        id: settle
+        interval: 300
+        onTriggered: {
+            const h = root.holder();
+            if (!h || root.overGrip) return;
+            if (h.dragActive) settle.restart(); else h.editMode = false;
+        }
+    }
+
     function newKey() {
         return Math.random().toString(16).slice(2, 10) + Date.now().toString(16);
     }
@@ -128,7 +159,27 @@ PlasmoidItem {
                             }
                         }
                     }
-                    Item { Layout.fillWidth: true }
+                    // Grip: rest the pointer here, then drag to move the note.
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 18
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 3
+                            opacity: root.overGrip ? 0.7 : 0.3
+                            Repeater {
+                                model: 6
+                                delegate: Rectangle { width: 3; height: 3; radius: 1.5; color: root.ink }
+                            }
+                        }
+                        HoverHandler {
+                            cursorShape: Qt.SizeAllCursor
+                            onHoveredChanged: root.setMovable(hovered)
+                        }
+                        QQC2.ToolTip.visible: root.overGrip
+                        QQC2.ToolTip.delay: 800
+                        QQC2.ToolTip.text: "Drag here to move the note"
+                    }
                     QQC2.Label {
                         text: root.confirmDelete ? "Delete?" : "×"
                         font.pixelSize: root.confirmDelete ? 13 : 18
