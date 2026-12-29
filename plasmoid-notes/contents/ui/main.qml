@@ -158,6 +158,28 @@ PlasmoidItem {
                                 placeholderText: "Write a note…"
                                 placeholderTextColor: "#80000000"
                                 background: null
+                                // The desktop uses Ctrl+V (and others) for its own file
+                                // actions; while typing here, editing keys belong to the note.
+                                Keys.onShortcutOverride: (event) => {
+                                    if (event.matches(StandardKey.Paste) || event.matches(StandardKey.Copy) || event.matches(StandardKey.Cut)
+                                            || event.matches(StandardKey.SelectAll) || event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)
+                                            || event.matches(StandardKey.Delete)) {
+                                        event.accepted = true;
+                                    }
+                                }
+                                // Right-click menu of our own: the desktop's menu would show instead.
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: (ev) => { editMenu.popup(); }
+                                }
+                                QQC2.Menu {
+                                    id: editMenu
+                                    QQC2.MenuItem { text: "Cut"; icon.name: "edit-cut"; enabled: area.selectedText.length > 0; onTriggered: area.cut() }
+                                    QQC2.MenuItem { text: "Copy"; icon.name: "edit-copy"; enabled: area.selectedText.length > 0; onTriggered: area.copy() }
+                                    QQC2.MenuItem { text: "Paste"; icon.name: "edit-paste"; enabled: area.canPaste; onTriggered: { area.forceActiveFocus(); area.paste(); } }
+                                    QQC2.MenuSeparator {}
+                                    QQC2.MenuItem { text: "Select all"; icon.name: "edit-select-all"; onTriggered: { area.forceActiveFocus(); area.selectAll(); } }
+                                }
                                 onActiveFocusChanged: {
                                     if (activeFocus) {
                                         root.editing += 1;
