@@ -32,8 +32,14 @@ PlasmoidItem {
     function run(args) {
         exec.connectSource(root.bin + " " + args + " >/dev/null 2>&1 & #" + Date.now());
     }
+    // The last text sent to Calvista, until Calvista's file shows it.
+    // Until then an older copy of the file must not undo the edit.
+    property var pending: null
+    property double pendingAt: 0
     function save(text) {
         if (!root.note) return;
+        root.pending = text;
+        root.pendingAt = Date.now();
         run("--note-set " + root.note.id + " '" + encodeURIComponent(text).replace(/'/g, "%27") + "'");
     }
     // Moving without edit mode: the desktop holds each widget in a container
@@ -93,9 +99,14 @@ PlasmoidItem {
                     for (let i = 0; i < list.length; i++) if (list[i].key === root.key) found = list[i];
                 } catch (e) { disconnectSource(source); return; }
                 if (found) {
-                    // Keep what's being typed; take everything else.
-                    if (!root.typing || !root.note) root.note = found;
-                    else root.note = Object.assign({}, found, { text: root.note.text });
+                    if (root.pending !== null) {
+                        if (found.text === root.pending || Date.now() - root.pendingAt > 10000) {
+                            root.pending = null;                       // Calvista has it
+                        } else {
+                            found = Object.assign({}, found, { text: root.pending });   // file is older
+                        }
+                    }
+                    root.note = found;
                     root.everFound = true;
                 } else if (!root.everFound) {
                     root.run("--note-for " + root.key);   // not made yet: ask again
@@ -204,7 +215,8 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     visible: root.note !== null
-                    text: root.note ? root.note.text : ""
+                    // Filled in by the Connections below, never while typing,
+                    // so a refresh can't jump the text around.
                     wrapMode: TextEdit.Wrap
                     color: root.ink
                     selectionColor: "#33000000"
@@ -234,7 +246,16 @@ PlasmoidItem {
                         QQC2.MenuSeparator {}
                         QQC2.MenuItem { text: "Select all"; icon.name: "edit-select-all"; onTriggered: { area.forceActiveFocus(); area.selectAll(); } }
                     }
-                    onTextChanged: if (activeFocus) pause.restart()
+                    Connections {
+                        target: root
+                        function onNoteChanged() {
+                            if (root.note && !area.activeFocus && !editMenu.visible && area.text !== root.note.text) {
+                                area.text = root.note.text;
+                            }
+                        }
+                    }
+                    Component.onCompleted: if (root.note) text = root.note.text
+                    onTextChanged: if (activeFocus || editMenu.visible) pause.restart()
                     onActiveFocusChanged: {
                         root.typing = activeFocus;
                         if (!activeFocus && root.note && text !== root.note.text) root.save(text);

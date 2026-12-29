@@ -14,7 +14,7 @@ PlasmoidItem {
     id: root
     property var notes: []
     property string lastJson: ""
-    property int editing: 0          // cards being typed in right now
+    property int editing: 0          // 1 while a card is being typed in
     // Plasma doesn't always have ~/.local/bin on its PATH, so look there first.
     readonly property string bin: 'c="$HOME/.local/bin/calvista"; [ -x "$c" ] || c=/usr/bin/calvista; [ -x "$c" ] || c=calvista; "$c"'
     property bool running: true
@@ -42,8 +42,17 @@ PlasmoidItem {
                 // Don't rebuild the cards while someone is typing in one.
                 if (out !== root.lastJson && root.editing === 0) {
                     try {
-                        root.notes = (JSON.parse(out).notes) || [];
-                        root.lastJson = out;
+                        const list = (JSON.parse(out).notes) || [];
+                        let stale = false;
+                        for (const id in root.pending) {
+                            const n = list.find(x => String(x.id) === String(id));
+                            if (!n || n.text === root.pending[id].text || Date.now() - root.pending[id].at > 10000) delete root.pending[id];
+                            else stale = true;
+                        }
+                        if (!stale) {
+                            root.notes = list;
+                            root.lastJson = out;
+                        }
                     } catch (e) {}
                 }
             }
@@ -61,7 +70,13 @@ PlasmoidItem {
     function word(t) {
         return "'" + encodeURIComponent(t).replace(/'/g, "%27") + "'";
     }
-    function save(id, text) { run("--note-set " + id + " " + word(text)); }
+    // Texts sent to Calvista but not yet in its file (id -> {text, at}).
+    // Until the file catches up, an older copy must not undo the edit.
+    property var pending: ({})
+    function save(id, text) {
+        root.pending[id] = { text: text, at: Date.now() };
+        run("--note-set " + id + " " + word(text));
+    }
     Timer { interval: 2000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
     Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.checkRunning() }
 
@@ -182,9 +197,11 @@ PlasmoidItem {
                                 }
                                 onActiveFocusChanged: {
                                     if (activeFocus) {
-                                        root.editing += 1;
+                                        root.editing = 1;
+                                    } else if (editMenu.visible) {
+                                        // Right-click menu open: still editing this note.
                                     } else {
-                                        root.editing = Math.max(0, root.editing - 1);
+                                        root.editing = 0;
                                         if (text !== card.modelData.text) root.save(card.modelData.id, text);
                                     }
                                 }
